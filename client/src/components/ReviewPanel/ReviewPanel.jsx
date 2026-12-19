@@ -1,0 +1,237 @@
+import { useState, useRef } from 'react';
+import { motion, AnimatePresence } from 'framer-motion';
+import {
+  Bug, Lightbulb, TrendingUp, FileText, Download,
+  ChevronDown, ChevronUp, AlertTriangle, CheckCircle2, Info
+} from 'lucide-react';
+import ScoreGauge from './ScoreGauge';
+import jsPDF from 'jspdf';
+import html2canvas from 'html2canvas';
+import toast from 'react-hot-toast';
+
+const severityConfig = {
+  high:   { label: 'High',   cls: 'badge-high',   icon: AlertTriangle },
+  medium: { label: 'Medium', cls: 'badge-medium',  icon: Info },
+  low:    { label: 'Low',    cls: 'badge-low',     icon: Info },
+};
+
+function Section({ icon: Icon, title, color, items, renderItem, emptyMsg, defaultOpen = true }) {
+  const [open, setOpen] = useState(defaultOpen);
+  return (
+    <motion.div
+      initial={{ opacity: 0, y: 16 }}
+      animate={{ opacity: 1, y: 0 }}
+      className="glass-card overflow-hidden"
+    >
+      <button
+        className="w-full flex items-center justify-between p-4 text-left"
+        onClick={() => setOpen((p) => !p)}
+      >
+        <div className="flex items-center gap-2.5">
+          <div className="w-7 h-7 rounded-lg flex items-center justify-center" style={{ background: `${color}20` }}>
+            <Icon className="w-4 h-4" style={{ color }} />
+          </div>
+          <span className="font-semibold text-white/90 text-sm">{title}</span>
+          <span className="text-xs font-medium px-2 py-0.5 rounded-full" style={{ background: `${color}20`, color }}>
+            {items.length}
+          </span>
+        </div>
+        {open ? <ChevronUp className="w-4 h-4 text-white/30" /> : <ChevronDown className="w-4 h-4 text-white/30" />}
+      </button>
+
+      <AnimatePresence>
+        {open && (
+          <motion.div
+            initial={{ height: 0 }}
+            animate={{ height: 'auto' }}
+            exit={{ height: 0 }}
+            className="overflow-hidden"
+          >
+            <div className="px-4 pb-4 space-y-2.5 border-t border-white/[0.05] pt-3">
+              {items.length === 0 ? (
+                <div className="flex items-center gap-2 text-sm text-emerald-400/70 py-2">
+                  <CheckCircle2 className="w-4 h-4" />
+                  {emptyMsg}
+                </div>
+              ) : items.map((item, i) => renderItem(item, i))}
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </motion.div>
+  );
+}
+
+export default function ReviewPanel({ result, filename, language }) {
+  const panelRef = useRef(null);
+  const [exporting, setExporting] = useState(false);
+
+  if (!result) {
+    return (
+      <div className="glass-card flex-1 flex items-center justify-center p-8">
+        <div className="text-center">
+          <div className="w-16 h-16 rounded-2xl flex items-center justify-center mx-auto mb-4"
+            style={{ background: 'rgba(124,58,237,0.1)', border: '1px solid rgba(124,58,237,0.2)' }}>
+            <FileText className="w-8 h-8 text-brand-400/50" />
+          </div>
+          <p className="text-white/30 text-sm">Run an analysis to see results here</p>
+        </div>
+      </div>
+    );
+  }
+
+  const { bugs = [], suggestions = [], improvements = [], score = 0, summary = '' } = result;
+
+  const exportPDF = async () => {
+    setExporting(true);
+    try {
+      const canvas = await html2canvas(panelRef.current, { backgroundColor: '#07070f', scale: 1.5 });
+      const imgData = canvas.toDataURL('image/png');
+      const pdf     = new jsPDF({ orientation: 'portrait', unit: 'px', format: [canvas.width / 1.5, canvas.height / 1.5] });
+      pdf.addImage(imgData, 'PNG', 0, 0, canvas.width / 1.5, canvas.height / 1.5);
+      pdf.save(`codelens-review-${filename || 'code'}.pdf`);
+      toast.success('PDF exported! 📄');
+    } catch {
+      toast.error('Export failed. Please try again.');
+    } finally {
+      setExporting(false);
+    }
+  };
+
+  return (
+    <div ref={panelRef} className="flex flex-col gap-4 h-full overflow-y-auto panel-scroll pr-1">
+      {/* Header */}
+      <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="glass-card p-5">
+        <div className="flex items-start justify-between gap-4 flex-wrap">
+          <div className="flex items-center gap-4">
+            <ScoreGauge score={score} size={120} />
+            <div>
+              <h2 className="text-white font-bold text-lg mb-1">Review Complete</h2>
+              {filename && (
+                <div className="flex items-center gap-2 mb-2">
+                  <span className="text-white/40 text-xs">📄</span>
+                  <span className="text-white/60 text-xs font-mono">{filename}</span>
+                  {language && (
+                    <span className="badge badge-success text-xs">{language}</span>
+                  )}
+                </div>
+              )}
+              <div className="flex items-center gap-3 flex-wrap">
+                <div className="flex items-center gap-1.5">
+                  <Bug className="w-3.5 h-3.5 text-red-400" />
+                  <span className="text-white/50 text-xs">{bugs.length} bug{bugs.length !== 1 ? 's' : ''}</span>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <Lightbulb className="w-3.5 h-3.5 text-amber-400" />
+                  <span className="text-white/50 text-xs">{suggestions.length} suggestion{suggestions.length !== 1 ? 's' : ''}</span>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <TrendingUp className="w-3.5 h-3.5 text-brand-400" />
+                  <span className="text-white/50 text-xs">{improvements.length} improvement{improvements.length !== 1 ? 's' : ''}</span>
+                </div>
+              </div>
+            </div>
+          </div>
+          <button
+            id="export-pdf-btn"
+            onClick={exportPDF}
+            disabled={exporting}
+            className="btn-secondary text-xs h-9 px-4 shrink-0"
+          >
+            <Download className="w-3.5 h-3.5" />
+            {exporting ? 'Exporting...' : 'Export PDF'}
+          </button>
+        </div>
+      </motion.div>
+
+      {/* Summary */}
+      {summary && (
+        <motion.div
+          initial={{ opacity: 0, y: 12 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ delay: 0.1 }}
+          className="glass-card p-4"
+          style={{ borderLeft: '3px solid rgba(124,58,237,0.6)' }}
+        >
+          <p className="section-title mb-2">AI Summary</p>
+          <p className="text-white/70 text-sm leading-relaxed">{summary}</p>
+        </motion.div>
+      )}
+
+      {/* Bugs */}
+      <motion.div initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.2 }}>
+        <Section
+          icon={Bug}
+          title="Bugs Detected"
+          color="#ef4444"
+          items={bugs}
+          emptyMsg="No bugs detected — great job! 🎉"
+          renderItem={(bug, i) => {
+            const cfg = severityConfig[bug.severity] || severityConfig.medium;
+            const SevIcon = cfg.icon;
+            return (
+              <motion.div key={i} initial={{ opacity: 0, x: -8 }} animate={{ opacity: 1, x: 0 }}
+                transition={{ delay: i * 0.05 }}
+                className="flex items-start gap-3 p-3 rounded-xl"
+                style={{ background: 'rgba(239,68,68,0.06)', border: '1px solid rgba(239,68,68,0.12)' }}
+              >
+                <SevIcon className="w-4 h-4 text-red-400 mt-0.5 shrink-0" />
+                <div className="flex-1 min-w-0">
+                  {bug.line && (
+                    <span className="text-xs font-mono text-red-400/70 mb-1 block">Line {bug.line}</span>
+                  )}
+                  <p className="text-white/80 text-sm leading-relaxed">{bug.description}</p>
+                </div>
+                <span className={cfg.cls}>{cfg.label}</span>
+              </motion.div>
+            );
+          }}
+        />
+      </motion.div>
+
+      {/* Suggestions */}
+      <motion.div initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.3 }}>
+        <Section
+          icon={Lightbulb}
+          title="Suggestions"
+          color="#f59e0b"
+          items={suggestions}
+          emptyMsg="No suggestions — code looks solid!"
+          renderItem={(s, i) => (
+            <motion.div key={i} initial={{ opacity: 0, x: -8 }} animate={{ opacity: 1, x: 0 }}
+              transition={{ delay: i * 0.05 }}
+              className="p-3 rounded-xl"
+              style={{ background: 'rgba(245,158,11,0.06)', border: '1px solid rgba(245,158,11,0.12)' }}
+            >
+              <p className="text-white/80 text-sm leading-relaxed">{s.description}</p>
+              {s.example && s.example.trim() && (
+                <pre className="mt-2 text-xs font-mono text-amber-300/70 bg-black/20 p-2 rounded-lg overflow-x-auto whitespace-pre-wrap">{s.example}</pre>
+              )}
+            </motion.div>
+          )}
+        />
+      </motion.div>
+
+      {/* Improvements */}
+      <motion.div initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.4 }}>
+        <Section
+          icon={TrendingUp}
+          title="Improvements"
+          color="#8b5cf6"
+          items={improvements}
+          emptyMsg="No improvements needed — excellent code!"
+          renderItem={(imp, i) => (
+            <motion.div key={i} initial={{ opacity: 0, x: -8 }} animate={{ opacity: 1, x: 0 }}
+              transition={{ delay: i * 0.05 }}
+              className="flex items-start gap-3 p-3 rounded-xl"
+              style={{ background: 'rgba(139,92,246,0.06)', border: '1px solid rgba(139,92,246,0.12)' }}
+            >
+              <div className="w-1.5 h-1.5 rounded-full bg-brand-400 mt-2 shrink-0" />
+              <p className="text-white/80 text-sm leading-relaxed">{imp.description}</p>
+            </motion.div>
+          )}
+        />
+      </motion.div>
+    </div>
+  );
+}

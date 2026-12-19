@@ -1,0 +1,246 @@
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800;900&family=JetBrains+Mono:wght@400;500;600&display=swap');
+
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* ─── Base Reset ─────────────────────────────────────────────────────────────── */
+@layer base {
+  *, *::before, *::after { box-sizing: border-box; }
+
+  html {
+    font-family: 'Inter', system-ui, sans-serif;
+    scroll-behavior: smooth;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  body {
+    @apply bg-surface-900 text-white overflow-x-hidden;
+    background-image:
+      radial-gradient(ellipse at 20% 10%, rgba(124, 58, 237, 0.08) 0%, transparent 50%),
+      radial-gradient(ellipse at 80% 80%, rgba(79, 70, 229, 0.06) 0%, transparent 50%),
+      linear-gradient(180deg, #07070f 0%, #0d0d1a 100%);
+    background-attachment: fixed;
+    min-height: 100vh;
+  }
+
+  /* Scrollbar styling */
+  ::-webkit-scrollbar { width: 6px; height: 6px; }
+  ::-webkit-scrollbar-track { @apply bg-surface-800; }
+  ::-webkit-scrollbar-thumb { @apply bg-brand-700 rounded-full; }
+  ::-webkit-scrollbar-thumb:hover { @apply bg-brand-500; }
+
+  /* Selection */
+  ::selection { @apply bg-brand-700 text-white; }
+}
+
+/* ─── Component Utilities ────────────────────────────────────────────────────── */
+@layer components {
+
+  /* Glass Card */
+  .glass-card {
+    background: rgba(255, 255, 255, 0.04);
+    backdrop-filter: blur(16px);
+    -webkit-backdrop-filter: blur(16px);
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    border-radius: 16px;
+  }
+
+  .glass-card-hover {
+    @apply glass-card transition-all duration-300;
+  }
+  .glass-card-hover:hover {
+    background: rgba(255, 255, 255, 0.06);
+    border-color: rgba(124, 58, 237, 0.3);
+    box-shadow: 0 8px 32px rgba(0,0,0,0.4), 0 0 0 1px rgba(124, 58, 237, 0.15);
+    transform: translateY(-2px);
+  }
+
+  /* Primary Button */
+  .btn-primary {
+    @apply relative inline-flex items-center justify-center gap-2 px-5 py-2.5 text-sm font-semibold text-white rounded-xl overflow-hidden transition-all duration-200 disabled:opacity-50 disabled:cursor-not-allowed;
+    background: linear-gradient(135deg, #7c3aed, #4f46e5);
+    box-shadow: 0 4px 15px rgba(124, 58, 237, 0.3);
+  }
+  .btn-primary:hover:not(:disabled) {
+    box-shadow: 0 6px 25px rgba(124, 58, 237, 0.5);
+    transform: translateY(-1px);
+  }
+  .btn-primary:active:not(:disabled) { transform: translateY(0); }
+
+  /* Secondary Button */
+  .btn-secondary {
+    @apply inline-flex items-center justify-center gap-2 px-5 py-2.5 text-sm font-medium text-white/80 rounded-xl border border-white/10 transition-all duration-200 disabled:opacity-50 disabled:cursor-not-allowed;
+    background: rgba(255, 255, 255, 0.05);
+  }
+  .btn-secondary:hover:not(:disabled) {
+    @apply text-white;
+    background: rgba(255, 255, 255, 0.09);
+    border-color: rgba(255,255,255,0.2);
+  }
+
+  /* Danger Button */
+  .btn-danger {
+    @apply inline-flex items-center justify-center gap-2 px-4 py-2 text-sm font-medium text-red-400 rounded-xl border border-red-500/20 transition-all duration-200;
+    background: rgba(239, 68, 68, 0.08);
+  }
+  .btn-danger:hover {
+    @apply text-red-300;
+    background: rgba(239, 68, 68, 0.15);
+    border-color: rgba(239, 68, 68, 0.35);
+  }
+
+  /* Form Input */
+  .form-input {
+    @apply w-full px-4 py-3 text-sm text-white rounded-xl border outline-none transition-all duration-200;
+    background: rgba(255, 255, 255, 0.05);
+    border-color: rgba(255, 255, 255, 0.1);
+  }
+  .form-input::placeholder { @apply text-white/30; }
+  .form-input:focus {
+    border-color: rgba(124, 58, 237, 0.6);
+    box-shadow: 0 0 0 3px rgba(124, 58, 237, 0.15);
+    background: rgba(255, 255, 255, 0.07);
+  }
+
+  /* Badge */
+  .badge {
+    @apply inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold;
+  }
+
+  .badge-high {
+    @apply badge text-red-300;
+    background: rgba(239, 68, 68, 0.15);
+    border: 1px solid rgba(239, 68, 68, 0.25);
+  }
+
+  .badge-medium {
+    @apply badge text-amber-300;
+    background: rgba(245, 158, 11, 0.15);
+    border: 1px solid rgba(245, 158, 11, 0.25);
+  }
+
+  .badge-low {
+    @apply badge text-blue-300;
+    background: rgba(59, 130, 246, 0.15);
+    border: 1px solid rgba(59, 130, 246, 0.25);
+  }
+
+  .badge-success {
+    @apply badge text-emerald-300;
+    background: rgba(16, 185, 129, 0.15);
+    border: 1px solid rgba(16, 185, 129, 0.25);
+  }
+
+  /* Tab */
+  .tab-btn {
+    @apply flex items-center gap-2 px-4 py-2.5 text-sm font-medium text-white/50 rounded-lg transition-all duration-200 whitespace-nowrap;
+  }
+  .tab-btn:hover { @apply text-white/80; background: rgba(255,255,255,0.05); }
+  .tab-btn.active {
+    @apply text-white;
+    background: linear-gradient(135deg, rgba(124, 58, 237, 0.25), rgba(79, 70, 229, 0.2));
+    border: 1px solid rgba(124, 58, 237, 0.3);
+  }
+
+  /* Section Header */
+  .section-title {
+    @apply text-xs font-semibold uppercase tracking-widest text-white/30 mb-3;
+  }
+
+  /* Shimmer loading */
+  .shimmer {
+    background: linear-gradient(90deg, rgba(255,255,255,0.04) 25%, rgba(255,255,255,0.08) 50%, rgba(255,255,255,0.04) 75%);
+    background-size: 200% 100%;
+    animation: shimmer 1.5s infinite;
+  }
+
+  /* Gradient text */
+  .gradient-text {
+    background: linear-gradient(135deg, #a78bfa, #818cf8);
+    -webkit-background-clip: text;
+    -webkit-text-fill-color: transparent;
+    background-clip: text;
+  }
+}
+
+/* ─── Monaco Editor overrides ─────────────────────────────────────────────────── */
+.monaco-editor-container {
+  border-radius: 12px;
+  overflow: hidden;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+/* ─── Scrollable panels ─────────────────────────────────────────────────────── */
+.panel-scroll {
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(124, 58, 237, 0.4) transparent;
+}
+
+/* ─── Animations ─────────────────────────────────────────────────────────────── */
+.animate-in { animation: fadeIn 0.3s ease-out; }
+.animate-slide-up { animation: slideUp 0.4s ease-out; }
+
+@keyframes fadeIn {
+  from { opacity: 0; }
+  to   { opacity: 1; }
+}
+
+@keyframes slideUp {
+  from { opacity: 0; transform: translateY(16px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+
+/* Shimmer keyframe — must live here so the @layer components .shimmer class can reference it */
+@keyframes shimmer {
+  0%   { background-position: -200% 0; }
+  100% { background-position:  200% 0; }
+}
+
+/* ─── Light mode ─────────────────────────────────────────────────────────────── */
+html:not(.dark) body {
+  @apply bg-slate-50 text-slate-900;
+  background-image:
+    radial-gradient(ellipse at 20% 10%, rgba(124, 58, 237, 0.05) 0%, transparent 50%),
+    linear-gradient(180deg, #f8fafc 0%, #f1f5f9 100%);
+}
+
+html:not(.dark) .glass-card {
+  background: rgba(255, 255, 255, 0.7);
+  border-color: rgba(0, 0, 0, 0.08);
+}
+
+html:not(.dark) .glass-card-hover:hover {
+  background: rgba(255, 255, 255, 0.9);
+  border-color: rgba(124, 58, 237, 0.3);
+}
+
+/* Fix: white/xx opacity classes become invisible on light backgrounds — override to slate */
+html:not(.dark) .glass-card * {
+  --tw-text-opacity: 1;
+}
+html:not(.dark) h1, html:not(.dark) h2, html:not(.dark) h3 { @apply text-slate-900; }
+html:not(.dark) p, html:not(.dark) span, html:not(.dark) label { color: rgba(15, 23, 42, 0.8); }
+
+html:not(.dark) .form-input {
+  background: rgba(255, 255, 255, 0.8);
+  border-color: rgba(0, 0, 0, 0.12);
+  @apply text-slate-900;
+}
+
+html:not(.dark) .form-input::placeholder { @apply text-slate-400; }
+html:not(.dark) .form-input:focus { border-color: rgba(124, 58, 237, 0.6); }
+
+html:not(.dark) .tab-btn { @apply text-slate-500; }
+html:not(.dark) .tab-btn:hover { @apply text-slate-700; background: rgba(0,0,0,0.04); }
+html:not(.dark) .tab-btn.active { @apply text-brand-700; }
+
+html:not(.dark) .section-title { @apply text-slate-400; }
+html:not(.dark) .btn-secondary { @apply text-slate-600 border-slate-200; background: rgba(0,0,0,0.04); }
+html:not(.dark) .btn-secondary:hover { @apply text-slate-800; background: rgba(0,0,0,0.07); }
+html:not(.dark) .shimmer {
+  background: linear-gradient(90deg, rgba(0,0,0,0.04) 25%, rgba(0,0,0,0.08) 50%, rgba(0,0,0,0.04) 75%);
+  background-size: 200% 100%;
+}
