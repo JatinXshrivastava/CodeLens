@@ -6,6 +6,17 @@ const path = require('path');
 
 dotenv.config();
 
+// ─── Startup Configuration Validation ────────────────────────────────────────
+if (!process.env.JWT_SECRET || !process.env.JWT_SECRET.trim()) {
+  console.error('❌ Missing required environment variable: JWT_SECRET. Add it to server/.env and restart.');
+  process.exit(1);
+}
+
+const geminiKey = process.env.GEMINI_API_KEY?.trim();
+if (!geminiKey || geminiKey === 'your_google_gemini_api_key_here' || geminiKey === 'your_gemini_api_key_here') {
+  console.warn('⚠️  GEMINI_API_KEY is not configured. Code analysis endpoints will return an error until it is set.');
+}
+
 const authRoutes = require('./routes/auth');
 const analyzeRoutes = require('./routes/analyze');
 const historyRoutes = require('./routes/history');
@@ -46,14 +57,14 @@ const MONGO_URI = process.env.MONGO_URI || 'mongodb://127.0.0.1:27017/codereview
 mongoose
   .connect(MONGO_URI)
   .then(() => {
-    console.log('✅ Connected to MongoDB:', MONGO_URI);
+    console.log('✅ Connected to MongoDB');
     app.listen(PORT, () => {
       console.log(`🚀 Server running → http://localhost:${PORT}`);
       console.log(`📖 Health check  → http://localhost:${PORT}/api/health`);
     });
   })
-  .catch((err) => {
-    console.error('❌ MongoDB connection failed:', err.message);
+  .catch(() => {
+    console.error('❌ MongoDB connection failed. Verify MONGO_URI and ensure MongoDB is running.');
     process.exit(1);
   });
 

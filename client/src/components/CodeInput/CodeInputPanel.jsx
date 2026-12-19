@@ -14,12 +14,35 @@ const TABS = [
 
 const LANGUAGES = ['javascript','typescript','python','java','cpp','c','csharp','go','ruby','php','swift','kotlin','rust','html','css','sql','bash'];
 
+const ALLOWED_UPLOAD_EXTENSIONS = new Set([
+  '.js', '.mjs', '.cjs', '.jsx', '.ts', '.tsx', '.py', '.java', '.cpp', '.cc', '.hpp',
+  '.c', '.h', '.cs', '.go', '.rb', '.php', '.swift', '.kt', '.rs', '.scala',
+  '.vue', '.svelte', '.html', '.css', '.scss', '.sass', '.less',
+  '.json', '.yaml', '.yml', '.sh', '.bash', '.sql', '.r', '.m',
+  '.lua', '.dart', '.ex', '.exs', '.clj', '.hs', '.ml', '.fs',
+  '.xml', '.toml', '.txt',
+]);
+
+function validateUploadFile(file) {
+  const name = file?.name || '';
+  const dot = name.lastIndexOf('.');
+  const ext = dot !== -1 ? name.slice(dot).toLowerCase() : '';
+  if (!ext || !ALLOWED_UPLOAD_EXTENSIONS.has(ext)) {
+    return {
+      code: 'file-invalid-type',
+      message: `Unsupported file type "${ext || 'unknown'}". Please upload a supported source code file.`,
+    };
+  }
+  return null;
+}
+
 export default function CodeInputPanel({ onResult, onLoading, loading }) {
   const [tab,      setTab]      = useState('paste');
   const [code,     setCode]     = useState('// Paste your code here...\n');
   const [language, setLanguage] = useState('javascript');
   const [filename, setFilename] = useState('');
   const [ghUrl,    setGhUrl]    = useState('');
+  const [ghRepo,   setGhRepo]   = useState(null);
   const [ghFiles,  setGhFiles]  = useState([]);
   const [ghPath,   setGhPath]   = useState('');
   const [ghLoading,setGhLoading]= useState(false);
@@ -28,6 +51,7 @@ export default function CodeInputPanel({ onResult, onLoading, loading }) {
   // Reset GitHub navigation state whenever the URL changes
   const handleGhUrlChange = (e) => {
     setGhUrl(e.target.value);
+    setGhRepo(null);
     setGhPath('');
     setGhFiles([]);
   };
@@ -36,14 +60,29 @@ export default function CodeInputPanel({ onResult, onLoading, loading }) {
   const onDrop = useCallback((accepted) => {
     if (accepted.length > 0) {
       setUploadFile(accepted[0]);
-      setFilename(accepted[0].name);
-      // Preview content
-      const reader = new FileReader();
-      reader.onload = (e) => setCode(e.target.result);
-      reader.readAsText(accepted[0]);
     }
   }, []);
-  const { getRootProps, getInputProps, isDragActive } = useDropzone({ onDrop, maxFiles: 1, maxSize: 2 * 1024 * 1024 });
+  const onDropRejected = useCallback((rejections) => {
+    const firstErr = rejections?.[0]?.errors?.[0];
+    if (!firstErr) {
+      toast.error('File could not be accepted.');
+      return;
+    }
+    if (firstErr.code === 'file-too-large') {
+      toast.error('File is too large. Maximum allowed size is 2 MB.');
+    } else if (firstErr.code === 'too-many-files') {
+      toast.error('Please upload only one file at a time.');
+    } else {
+      toast.error(firstErr.message || 'Unsupported file type.');
+    }
+  }, []);
+  const { getRootProps, getInputProps, isDragActive } = useDropzone({
+    onDrop,
+    onDropRejected,
+    validator: validateUploadFile,
+    maxFiles: 1,
+    maxSize: 2 * 1024 * 1024,
+  });
 
   /* ── Analyze paste/editor ── */
   const analyzePaste = async () => {
@@ -83,6 +122,7 @@ export default function CodeInputPanel({ onResult, onLoading, loading }) {
     setGhLoading(true);
     try {
       const { data } = await analyzeAPI.fetchGitHubFiles({ url: ghUrl, path: ghPath });
+      setGhRepo({ owner: data.owner, repo: data.repo, branch: data.branch || null });
       setGhFiles(data.files || []);
     } catch (err) {
       toast.error(err.response?.data?.message || 'Failed to fetch repository.');
@@ -99,6 +139,7 @@ export default function CodeInputPanel({ onResult, onLoading, loading }) {
       setGhLoading(true);
       try {
         const { data } = await analyzeAPI.fetchGitHubFiles({ url: ghUrl, path: file.path });
+        setGhRepo({ owner: data.owner, repo: data.repo, branch: data.branch || null });
         setGhFiles(data.files || []);
       } catch (err) {
         toast.error(err.response?.data?.message || 'Failed to open folder.');
@@ -107,10 +148,19 @@ export default function CodeInputPanel({ onResult, onLoading, loading }) {
       }
       return;
     }
-    if (!file.downloadUrl) return toast.error('Cannot download this file.');
+    const owner = file.owner || ghRepo?.owner;
+    const repo = file.repo || ghRepo?.repo;
+    if (!owner || !repo || !file.path) return toast.error('Cannot analyze this file.');
     onLoading(true);
     try {
-      const { data } = await analyzeAPI.analyzeGitHubFile({ downloadUrl: file.downloadUrl, filename: file.name, githubUrl: ghUrl });
+      const { data } = await analyzeAPI.analyzeGitHubFile({
+        owner,
+        repo,
+        branch: file.branch || ghRepo?.branch || undefined,
+        path: file.path,
+        filename: file.name,
+        githubUrl: ghUrl,
+      });
       onResult(data);
       toast.success(`${file.name} analyzed! 🎉`);
     } catch (err) {

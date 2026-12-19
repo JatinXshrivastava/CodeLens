@@ -1,9 +1,11 @@
 const { GoogleGenerativeAI } = require('@google/generative-ai');
 
-const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY);
-const model = genAI.getGenerativeModel({ 
-  model: process.env.GEMINI_MODEL || "gemini-flash-latest",
-});
+const MAX_CODE_LENGTH = 60000;
+const VALID_SEVERITIES = new Set(['low', 'medium', 'high']);
+const PLACEHOLDER_KEYS = new Set([
+  'your_gemini_api_key_here',
+  'your_google_gemini_api_key_here',
+]);
 
 const SYSTEM_PROMPT = `You are an expert senior software engineer and code reviewer with 15+ years of experience. Your job is to provide thorough, actionable, and constructive code reviews.
 
@@ -31,44 +33,257 @@ IMPORTANT: Return ONLY valid JSON. Strictly follow this schema:
 
 If no bugs exist, return an empty bugs array. Same for suggestions and improvements.`;
 
+function createServiceError(message, statusCode = 500) {
+  const err = new Error(message);
+  err.statusCode = statusCode;
+  return err;
+}
+
 /**
- * Analyze code using Gemini and return structured review results.
+ * Lazily construct the Gemini model using current environment configuration.
+ */
+function getGeminiModel({ jsonMode = true } = {}) {
+  const apiKey = process.env.GEMINI_API_KEY?.trim();
+  if (!apiKey || PLACEHOLDER_KEYS.has(apiKey)) {
+    throw createServiceError(
+      'Gemini API key is not configured. Please add your GEMINI_API_KEY to server/.env and restart the server.',
+      503
+    );
+  }
+
+  const modelName = process.env.GEMINI_MODEL?.trim() || 'gemini-flash-latest';
+  const genAI = new GoogleGenerativeAI(apiKey);
+  const config = { model: modelName };
+
+  if (jsonMode) {
+    config.generationConfig = { responseMimeType: 'application/json' };
+  }
+
+  return genAI.getGenerativeModel(config);
+}
+
+/**
+ * Check whether an error indicates the model does not support JSON responseMimeType.
+ */
+function isJsonModeUnsupportedError(error) {
+  const msg = String(error?.message || '').toLowerCase();
+  return (
+    msg.includes('response_mime_type') ||
+    msg.includes('responsemimetype') ||
+    (msg.includes('json') && msg.includes('not supported'))
+  );
+}
+
+/**
+ * Safely parse a JSON object out of a Gemini response string.
+ */
+function parseGeminiJson(rawContent) {
+  if (typeof rawContent !== 'string' || !rawContent.trim()) {
+    throw createServiceError('AI returned an empty response. Please try again.', 502);
+  }
+
+  const trimmed = rawContent.trim();
+  const candidates = [trimmed];
+
+  // Candidate 2: strip markdown code fences
+  if (trimmed.includes('```')) {
+    const unfenced = trimmed
+      .replace(/```json\s*/gi, '')
+      .replace(/```/g, '')
+      .trim();
+    if (unfenced) candidates.push(unfenced);
+  }
+
+  // Candidate 3: extract outermost JSON object substring
+  const firstBrace = trimmed.indexOf('{');
+  const lastBrace = trimmed.lastIndexOf('}');
+  if (firstBrace !== -1 && lastBrace > firstBrace) {
+    candidates.push(trimmed.slice(firstBrace, lastBrace + 1));
+  }
+
+  for (const candidate of candidates) {
+    try {
+      const parsed = JSON.parse(candidate);
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        return parsed;
+      }
+    } catch {
+      // Try next extraction candidate
+    }
+  }
+
+  throw createServiceError('AI returned an invalid review format. Please try again.', 502);
+}
+
+/**
+ * Normalize and validate a parsed Gemini review against Review.js schema constraints.
+ */
+function normalizeReviewResult(parsedResult, totalLines) {
+  const bugs = Array.isArray(parsedResult.bugs)
+    ? parsedResult.bugs
+        .slice(0, 20)
+        .map((bug) => {
+          if (!bug || typeof bug !== 'object') return null;
+          const description = typeof bug.description === 'string' ? bug.description.trim() : '';
+          if (!description) return null;
+
+          let line = null;
+          if (typeof bug.line === 'number' && Number.isInteger(bug.line) && bug.line >= 1 && bug.line <= totalLines) {
+            line = bug.line;
+          } else if (typeof bug.line === 'string' && /^\d+$/.test(bug.line.trim())) {
+            const parsedLine = parseInt(bug.line.trim(), 10);
+            if (parsedLine >= 1 && parsedLine <= totalLines) {
+              line = parsedLine;
+            }
+          }
+
+          const rawSeverity = typeof bug.severity === 'string' ? bug.severity.trim().toLowerCase() : '';
+          const severity = VALID_SEVERITIES.has(rawSeverity) ? rawSeverity : 'medium';
+
+          return { line, description, severity };
+        })
+        .filter(Boolean)
+    : [];
+
+  const suggestions = Array.isArray(parsedResult.suggestions)
+    ? parsedResult.suggestions
+        .slice(0, 15)
+        .map((item) => {
+          if (typeof item === 'string') {
+            const description = item.trim();
+            return description ? { description, example: '' } : null;
+          }
+          if (!item || typeof item !== 'object') return null;
+          const description = typeof item.description === 'string' ? item.description.trim() : '';
+          if (!description) return null;
+          const example = typeof item.example === 'string' ? item.example.trim() : '';
+          return { description, example };
+        })
+        .filter(Boolean)
+    : [];
+
+  const improvements = Array.isArray(parsedResult.improvements)
+    ? parsedResult.improvements
+        .slice(0, 15)
+        .map((item) => {
+          if (typeof item === 'string') {
+            const description = item.trim();
+            return description ? { description } : null;
+          }
+          if (!item || typeof item !== 'object') return null;
+          const description = typeof item.description === 'string' ? item.description.trim() : '';
+          if (!description) return null;
+          return { description };
+        })
+        .filter(Boolean)
+    : [];
+
+  let score = 50;
+  if (typeof parsedResult.score === 'number' && Number.isFinite(parsedResult.score)) {
+    score = Math.min(100, Math.max(0, Math.round(parsedResult.score)));
+  } else if (typeof parsedResult.score === 'string' && parsedResult.score.trim() !== '') {
+    const parsedScore = Number(parsedResult.score.trim());
+    if (Number.isFinite(parsedScore)) {
+      score = Math.min(100, Math.max(0, Math.round(parsedScore)));
+    }
+  }
+
+  const summary =
+    typeof parsedResult.summary === 'string' && parsedResult.summary.trim()
+      ? parsedResult.summary.trim()
+      : 'Code analysis complete.';
+
+  return { bugs, suggestions, improvements, score, summary };
+}
+
+/**
+ * Translate Gemini SDK/network errors into clear HTTP-aware errors.
+ */
+function mapGeminiError(error) {
+  if (error?.statusCode) return error;
+
+  const status = error?.status || error?.response?.status;
+  const msg = String(error?.message || '').toLowerCase();
+
+  if (status === 401 || status === 403 || msg.includes('api key') || msg.includes('permission')) {
+    return createServiceError(
+      'Gemini API authentication failed. Please verify GEMINI_API_KEY in server/.env.',
+      503
+    );
+  }
+  if (status === 429 || msg.includes('quota') || msg.includes('rate limit') || msg.includes('resource exhausted')) {
+    return createServiceError(
+      'Gemini API rate limit or quota exceeded. Please try again later.',
+      429
+    );
+  }
+  if (status === 404 || msg.includes('not found')) {
+    return createServiceError(
+      'Configured GEMINI_MODEL was not found or is unsupported. Please update GEMINI_MODEL in server/.env.',
+      502
+    );
+  }
+  if (
+    error?.code === 'ECONNABORTED' ||
+    error?.code === 'ETIMEDOUT' ||
+    error?.code === 'ENOTFOUND' ||
+    msg.includes('fetch failed') ||
+    msg.includes('network')
+  ) {
+    return createServiceError(
+      'Gemini service is temporarily unavailable. Please try again.',
+      503
+    );
+  }
+
+  return createServiceError('Failed to analyze code with Gemini. Please try again.', 502);
+}
+
+/**
+ * Analyze code using Gemini and return structured, schema-safe review results.
  * @param {string} code - The source code to analyze
  * @param {string} language - Programming language
  * @param {string} filename - File name for context
  * @returns {Promise<{bugs, suggestions, improvements, score, summary}>}
  */
 async function analyzeCode(code, language = 'unknown', filename = 'unknown') {
-  if (!process.env.GEMINI_API_KEY || process.env.GEMINI_API_KEY === 'your_gemini_api_key_here') {
-    throw new Error('Gemini API key is not configured. Please add your GEMINI_API_KEY to server/.env and restart the server.');
+  if (typeof code !== 'string' || code.trim().length === 0) {
+    throw createServiceError('Code content is required.', 400);
+  }
+  if (code.length > MAX_CODE_LENGTH) {
+    throw createServiceError('Code is too long. Maximum 60,000 characters.', 400);
   }
 
-  const prompt = `${SYSTEM_PROMPT}\n\nPlease review the following ${language} code from file "${filename}":\n\n\`\`\`${language}\n${code}\n\`\`\``;
+  const totalLines = code.split(/\r\n|\r|\n/).length;
+  const prompt = `${SYSTEM_PROMPT}\n\nPlease review the following ${language} code from file "${filename}" (${totalLines} lines):\n\n\`\`\`${language}\n${code}\n\`\`\``;
 
   try {
-    const result = await model.generateContent(prompt);
-    const response = await result.response;
-    let content = response.text();
-
-    // Robust JSON extraction (removes markdown code fences if present)
-    if (content.includes('```')) {
-      content = content.replace(/```json/g, '').replace(/```/g, '').trim();
+    let result;
+    try {
+      const model = getGeminiModel({ jsonMode: true });
+      result = await model.generateContent(prompt);
+    } catch (innerErr) {
+      if (isJsonModeUnsupportedError(innerErr)) {
+        const fallbackModel = getGeminiModel({ jsonMode: false });
+        result = await fallbackModel.generateContent(prompt);
+      } else {
+        throw innerErr;
+      }
     }
 
-    const parsedResult = JSON.parse(content);
-
-    // Normalize and validate result
-    return {
-      bugs: Array.isArray(parsedResult.bugs) ? parsedResult.bugs.slice(0, 20) : [],
-      suggestions: Array.isArray(parsedResult.suggestions) ? parsedResult.suggestions.slice(0, 15) : [],
-      improvements: Array.isArray(parsedResult.improvements) ? parsedResult.improvements.slice(0, 15) : [],
-      score: typeof parsedResult.score === 'number' ? Math.min(100, Math.max(0, Math.round(parsedResult.score))) : 50,
-      summary: typeof parsedResult.summary === 'string' ? parsedResult.summary : 'Code analysis complete.',
-    };
+    const response = await result.response;
+    const content = typeof response?.text === 'function' ? response.text() : '';
+    const parsed = parseGeminiJson(content);
+    return normalizeReviewResult(parsed, totalLines);
   } catch (error) {
-    console.error('Gemini Analysis Error:', error);
-    throw new Error('Failed to analyze code with Gemini. ' + error.message);
+    console.error('Gemini Analysis Error:', error?.status || error?.code || error?.name || 'Error');
+    throw mapGeminiError(error);
   }
 }
 
-module.exports = { analyzeCode };
+module.exports = {
+  analyzeCode,
+  parseGeminiJson,
+  normalizeReviewResult,
+  MAX_CODE_LENGTH,
+};
