@@ -71,6 +71,9 @@ const analyzerRunSchema = new mongoose.Schema(
     status: { type: String, enum: ANALYZER_STATUSES, required: true },
     durationMs: { type: Number, min: 0, default: null },
     findingCount: { type: Number, min: 0, default: 0 },
+    rulePackId: { type: String, default: '' },
+    rulePackHash: { type: String, default: '' },
+    errorCode: { type: String, default: '' },
   },
   { _id: false }
 );

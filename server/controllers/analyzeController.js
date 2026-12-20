@@ -1,7 +1,8 @@
 const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
-const { analyzeCode, MAX_CODE_LENGTH } = require('../services/geminiService');
+const { MAX_CODE_LENGTH } = require('../services/geminiService');
+const { runAnalysis, validateAnalysisMode } = require('../services/analysisPipeline');
 const {
   fetchRepoContents,
   fetchRepoFile,
@@ -95,7 +96,8 @@ const analyzeFromText = async (req, res) => {
 
   try {
     const valStart = Date.now();
-    const { code, language, filename } = req.body;
+    const { code, language, filename, mode } = req.body;
+    const analysisMode = validateAnalysisMode(mode);
 
     if (typeof code !== 'string' || code.trim().length === 0) {
       return res.status(400).json({ message: 'Code content is required.' });
@@ -109,9 +111,13 @@ const analyzeFromText = async (req, res) => {
     const lang = rawLanguage || (rawFilename ? detectLanguage(rawFilename) : 'javascript');
     const safeFilename = rawFilename || getDefaultFilename(lang);
 
-    logPhase('info', { requestId, source, phase: 'input_validation', durationMs: Date.now() - valStart, outcome: 'ok' });
+    logPhase('info', { requestId, source, mode: analysisMode, phase: 'input_validation', durationMs: Date.now() - valStart, outcome: 'ok' });
 
-    const result = await analyzeCode(code, lang, safeFilename, {
+    const { result, analysisMeta } = await runAnalysis({
+      code,
+      language: lang,
+      filename: safeFilename,
+      mode: analysisMode,
       requestId,
       source,
       signal: abortCtx.signal,
@@ -126,6 +132,14 @@ const analyzeFromText = async (req, res) => {
       );
     }
 
+    const persistedMeta = {
+      ...analysisMeta,
+      timings: {
+        ...analysisMeta.timings,
+        totalMs: Date.now() - reqStart,
+      },
+    };
+
     const dbStart = Date.now();
     let review;
     try {
@@ -135,6 +149,7 @@ const analyzeFromText = async (req, res) => {
         language: lang,
         originalCode: code,
         result,
+        analysisMeta: persistedMeta,
         source,
       });
     } catch (dbErr) {
@@ -152,10 +167,17 @@ const analyzeFromText = async (req, res) => {
       throw wrapped;
     }
 
-    logPhase('info', { requestId, source, phase: 'database_persistence', durationMs: Date.now() - dbStart, outcome: 'ok' });
-    logPhase('info', { requestId, source, phase: 'total_request', durationMs: Date.now() - reqStart, outcome: 'ok' });
+    logPhase('info', { requestId, source, mode: analysisMode, phase: 'database_persistence', durationMs: Date.now() - dbStart, outcome: 'ok' });
+    logPhase('info', { requestId, source, mode: analysisMode, phase: 'total_request', durationMs: Date.now() - reqStart, outcome: 'ok' });
 
-    res.json({ reviewId: review._id, filename: review.filename, language: lang, result, createdAt: review.createdAt });
+    res.json({
+      reviewId: review._id,
+      filename: review.filename,
+      language: lang,
+      result,
+      analysisMeta: persistedMeta,
+      createdAt: review.createdAt,
+    });
   } catch (err) {
     sendErrorResponse(res, err, 'Code analysis failed.', {
       requestId,
@@ -177,6 +199,7 @@ const analyzeFromUpload = async (req, res) => {
 
   try {
     const valStart = Date.now();
+    const analysisMode = validateAnalysisMode(req.body?.mode);
     if (!req.file) {
       return res.status(400).json({ message: 'No file was uploaded.' });
     }
@@ -208,9 +231,13 @@ const analyzeFromUpload = async (req, res) => {
     const filename = path.basename(req.file.originalname || 'uploaded-file');
     const language = detectLanguage(filename);
 
-    logPhase('info', { requestId, source, phase: 'input_validation', durationMs: Date.now() - valStart, outcome: 'ok' });
+    logPhase('info', { requestId, source, mode: analysisMode, phase: 'input_validation', durationMs: Date.now() - valStart, outcome: 'ok' });
 
-    const result = await analyzeCode(code, language, filename, {
+    const { result, analysisMeta } = await runAnalysis({
+      code,
+      language,
+      filename,
+      mode: analysisMode,
       requestId,
       source,
       signal: abortCtx.signal,
@@ -225,6 +252,14 @@ const analyzeFromUpload = async (req, res) => {
       );
     }
 
+    const persistedMeta = {
+      ...analysisMeta,
+      timings: {
+        ...analysisMeta.timings,
+        totalMs: Date.now() - reqStart,
+      },
+    };
+
     const dbStart = Date.now();
     let review;
     try {
@@ -234,6 +269,7 @@ const analyzeFromUpload = async (req, res) => {
         language,
         originalCode: code,
         result,
+        analysisMeta: persistedMeta,
         source,
       });
     } catch (dbErr) {
@@ -251,10 +287,17 @@ const analyzeFromUpload = async (req, res) => {
       throw wrapped;
     }
 
-    logPhase('info', { requestId, source, phase: 'database_persistence', durationMs: Date.now() - dbStart, outcome: 'ok' });
-    logPhase('info', { requestId, source, phase: 'total_request', durationMs: Date.now() - reqStart, outcome: 'ok' });
+    logPhase('info', { requestId, source, mode: analysisMode, phase: 'database_persistence', durationMs: Date.now() - dbStart, outcome: 'ok' });
+    logPhase('info', { requestId, source, mode: analysisMode, phase: 'total_request', durationMs: Date.now() - reqStart, outcome: 'ok' });
 
-    res.json({ reviewId: review._id, filename, language, result, createdAt: review.createdAt });
+    res.json({
+      reviewId: review._id,
+      filename,
+      language,
+      result,
+      analysisMeta: persistedMeta,
+      createdAt: review.createdAt,
+    });
   } catch (err) {
     cleanupTempFile(tempPath);
     sendErrorResponse(res, err, 'File analysis failed.', {
@@ -296,7 +339,8 @@ const analyzeGitHubFile = async (req, res) => {
 
   try {
     const valStart = Date.now();
-    const { owner, repo, branch, path: filePath, filename, githubUrl, downloadUrl } = req.body;
+    const { owner, repo, branch, path: filePath, filename, githubUrl, downloadUrl, mode } = req.body;
+    const analysisMode = validateAnalysisMode(mode);
 
     let target;
     if (owner && repo && filePath) {
@@ -311,11 +355,11 @@ const analyzeGitHubFile = async (req, res) => {
       return res.status(400).json({ message: 'Repository owner, repo, and file path are required.' });
     }
 
-    logPhase('info', { requestId, source, phase: 'input_validation', durationMs: Date.now() - valStart, outcome: 'ok' });
+    logPhase('info', { requestId, source, mode: analysisMode, phase: 'input_validation', durationMs: Date.now() - valStart, outcome: 'ok' });
 
     const ghStart = Date.now();
     const code = await fetchRepoFile(target);
-    logPhase('info', { requestId, source, phase: 'github_retrieval', durationMs: Date.now() - ghStart, outcome: 'ok' });
+    logPhase('info', { requestId, source, mode: analysisMode, phase: 'github_retrieval', durationMs: Date.now() - ghStart, outcome: 'ok' });
 
     if (abortCtx.signal.aborted) {
       return sendErrorResponse(
@@ -335,7 +379,11 @@ const analyzeGitHubFile = async (req, res) => {
 
     const safeFilename = path.basename(filename || target.path);
     const language = detectLanguage(safeFilename);
-    const result = await analyzeCode(code, language, safeFilename, {
+    const { result, analysisMeta } = await runAnalysis({
+      code,
+      language,
+      filename: safeFilename,
+      mode: analysisMode,
       requestId,
       source,
       signal: abortCtx.signal,
@@ -350,6 +398,14 @@ const analyzeGitHubFile = async (req, res) => {
       );
     }
 
+    const persistedMeta = {
+      ...analysisMeta,
+      timings: {
+        ...analysisMeta.timings,
+        totalMs: Date.now() - reqStart,
+      },
+    };
+
     const safeGithubUrl = `https://github.com/${target.owner}/${target.repo}`;
     const dbStart = Date.now();
     let review;
@@ -360,6 +416,7 @@ const analyzeGitHubFile = async (req, res) => {
         language,
         originalCode: code,
         result,
+        analysisMeta: persistedMeta,
         source,
         githubUrl: safeGithubUrl,
       });
@@ -378,8 +435,8 @@ const analyzeGitHubFile = async (req, res) => {
       throw wrapped;
     }
 
-    logPhase('info', { requestId, source, phase: 'database_persistence', durationMs: Date.now() - dbStart, outcome: 'ok' });
-    logPhase('info', { requestId, source, phase: 'total_request', durationMs: Date.now() - reqStart, outcome: 'ok' });
+    logPhase('info', { requestId, source, mode: analysisMode, phase: 'database_persistence', durationMs: Date.now() - dbStart, outcome: 'ok' });
+    logPhase('info', { requestId, source, mode: analysisMode, phase: 'total_request', durationMs: Date.now() - reqStart, outcome: 'ok' });
 
     res.json({
       reviewId: review._id,
@@ -388,6 +445,7 @@ const analyzeGitHubFile = async (req, res) => {
       path: target.path,
       branch: target.branch || null,
       result,
+      analysisMeta: persistedMeta,
       code,
       createdAt: review.createdAt,
     });

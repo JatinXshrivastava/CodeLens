@@ -43,7 +43,8 @@ const getStats = async (req, res) => {
         $project: {
           language: { $ifNull: ['$language', 'unknown'] },
           source: { $ifNull: ['$source', 'paste'] },
-          score: { $ifNull: ['$result.score', 0] },
+          // Exclude null/non-numeric scores (e.g., static-only reviews) from averages & distributions
+          score: { $cond: [{ $isNumber: '$result.score' }, '$result.score', null] },
         },
       },
       {
@@ -54,18 +55,34 @@ const getStats = async (req, res) => {
                 _id: null,
                 totalReviews: { $sum: 1 },
                 avgScore: { $avg: '$score' },
-                excellent: { $sum: { $cond: [{ $gte: ['$score', 80] }, 1, 0] } },
+                excellent: {
+                  $sum: {
+                    $cond: [{ $and: [{ $isNumber: '$score' }, { $gte: ['$score', 80] }] }, 1, 0],
+                  },
+                },
                 good: {
                   $sum: {
-                    $cond: [{ $and: [{ $gte: ['$score', 60] }, { $lt: ['$score', 80] }] }, 1, 0],
+                    $cond: [
+                      { $and: [{ $isNumber: '$score' }, { $gte: ['$score', 60] }, { $lt: ['$score', 80] }] },
+                      1,
+                      0,
+                    ],
                   },
                 },
                 average: {
                   $sum: {
-                    $cond: [{ $and: [{ $gte: ['$score', 40] }, { $lt: ['$score', 60] }] }, 1, 0],
+                    $cond: [
+                      { $and: [{ $isNumber: '$score' }, { $gte: ['$score', 40] }, { $lt: ['$score', 60] }] },
+                      1,
+                      0,
+                    ],
                   },
                 },
-                poor: { $sum: { $cond: [{ $lt: ['$score', 40] }, 1, 0] } },
+                poor: {
+                  $sum: {
+                    $cond: [{ $and: [{ $isNumber: '$score' }, { $lt: ['$score', 40] }] }, 1, 0],
+                  },
+                },
               },
             },
           ],

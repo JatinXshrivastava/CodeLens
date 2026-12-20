@@ -80,7 +80,8 @@ export default function ReviewPanel({ result, filename, language }) {
     );
   }
 
-  const { bugs = [], suggestions = [], improvements = [], score = 0, summary = '' } = result;
+  const { bugs = [], suggestions = [], improvements = [], score, summary = '' } = result;
+  const hasScore = typeof score === 'number' && Number.isFinite(score);
 
   const exportPDF = () => {
     setExporting(true);
@@ -128,6 +129,11 @@ export default function ReviewPanel({ result, filename, language }) {
                   <span className="text-slate-600 dark:text-white/50 text-xs">{improvements.length} improvement{improvements.length !== 1 ? 's' : ''}</span>
                 </div>
               </div>
+              {!hasScore && (
+                <p className="mt-2 text-xs text-slate-500 dark:text-white/50">
+                  No AI quality score was calculated for this review.
+                </p>
+              )}
             </div>
           </div>
           <button
@@ -151,7 +157,7 @@ export default function ReviewPanel({ result, filename, language }) {
           className="glass-card p-4"
           style={{ borderLeft: '3px solid rgba(124,58,237,0.6)' }}
         >
-          <p className="section-title mb-2">AI Summary</p>
+          <p className="section-title mb-2">{hasScore ? 'AI Summary' : 'Analysis Summary'}</p>
           <p className="text-slate-700 dark:text-white/70 text-sm leading-relaxed">{summary}</p>
         </motion.div>
       )}

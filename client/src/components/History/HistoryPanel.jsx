@@ -101,6 +101,15 @@ export default function HistoryPanel({ onLoadReview, onReviewDeleted }) {
   const formatDate = (d) => new Date(d).toLocaleDateString('en-US', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
 
   const scoreColor = (s) => s >= 80 ? '#10b981' : s >= 60 ? '#f59e0b' : s >= 40 ? '#f97316' : '#ef4444';
+  const hasNumericScore = (s) => typeof s === 'number' && Number.isFinite(s);
+
+  const scoredReviewsCount = stats?.scoreDistribution
+    ? (stats.scoreDistribution.excellent || 0)
+      + (stats.scoreDistribution.good || 0)
+      + (stats.scoreDistribution.average || 0)
+      + (stats.scoreDistribution.poor || 0)
+    : 0;
+  const hasAvgScore = stats && (stats.totalReviews === 0 || scoredReviewsCount > 0);
 
   const topLangLabel = stats?.topLanguage && stats.topLanguage !== 'N/A'
     ? stats.topLanguage
@@ -113,7 +122,11 @@ export default function HistoryPanel({ onLoadReview, onReviewDeleted }) {
         <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="space-y-3">
           <div className="grid grid-cols-3 gap-2 sm:gap-3">
             <StatCard label="Total Reviews" value={stats.totalReviews} color="#8b5cf6" />
-            <StatCard label="Avg. Score"    value={`${stats.avgScore}/100`} color={scoreColor(stats.avgScore)} />
+            <StatCard
+              label="Avg. Score"
+              value={hasAvgScore ? `${stats.avgScore}/100` : 'N/A'}
+              color={hasAvgScore ? scoreColor(stats.avgScore) : '#94a3b8'}
+            />
             <StatCard
               label="Top Language"
               value={topLangLabel ? (langEmoji[topLangLabel] || '💻') : '—'}
@@ -122,7 +135,7 @@ export default function HistoryPanel({ onLoadReview, onReviewDeleted }) {
             />
           </div>
 
-          {stats.totalReviews > 0 && stats.scoreDistribution && (
+          {stats.totalReviews > 0 && scoredReviewsCount > 0 && stats.scoreDistribution && (
             <div className="glass-card px-4 py-2.5 flex items-center justify-between gap-3 flex-wrap text-xs">
               <span className="text-slate-500 dark:text-white/40 font-medium">Score distribution:</span>
               <div className="flex items-center gap-3 flex-wrap">
@@ -155,7 +168,7 @@ export default function HistoryPanel({ onLoadReview, onReviewDeleted }) {
                 <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3 sm:gap-4">
                   <div className="flex flex-col sm:flex-row sm:items-center gap-3 min-w-0">
                     <div className="self-center sm:self-auto shrink-0">
-                      <ScoreGauge score={selected.result?.score ?? 0} size={88} shouldAnimate={false} />
+                      <ScoreGauge score={selected.result?.score} size={88} shouldAnimate={false} />
                     </div>
                     <div className="min-w-0 text-center sm:text-left">
                       <div className="text-slate-900 dark:text-white font-semibold text-sm break-all">{selected.filename}</div>
@@ -287,12 +300,17 @@ export default function HistoryPanel({ onLoadReview, onReviewDeleted }) {
                   </div>
 
                   {/* Score */}
-                  {review.result?.score !== undefined && (
+                  {hasNumericScore(review.result?.score) ? (
                     <div className="text-right shrink-0">
                       <div className="text-sm font-bold" style={{ color: scoreColor(review.result.score) }}>
                         {review.result.score}
                       </div>
                       <div className="text-slate-400 dark:text-white/20 text-xs">score</div>
+                    </div>
+                  ) : (
+                    <div className="text-right shrink-0">
+                      <div className="text-sm font-bold text-slate-500 dark:text-white/40">N/A</div>
+                      <div className="text-slate-400 dark:text-white/25 text-xs">no score</div>
                     </div>
                   )}
 

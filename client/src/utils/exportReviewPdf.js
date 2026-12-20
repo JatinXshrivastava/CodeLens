@@ -99,7 +99,7 @@ export function exportReviewPdf({ result, filename, language, darkMode = true })
     bugs = [],
     suggestions = [],
     improvements = [],
-    score = 0,
+    score,
     summary = '',
   } = result || {};
 
@@ -110,8 +110,11 @@ export function exportReviewPdf({ result, filename, language, darkMode = true })
   const contentWidth = pageWidth - margin * 2;          // 180
   const bottomLimit = pageHeight - 16;
   const palette = getPalette(darkMode);
-  const safeScore = Math.min(100, Math.max(0, Math.round(Number(score) || 0)));
-  const scoreMeta = getScoreMeta(safeScore);
+  const hasScore = typeof score === 'number' && Number.isFinite(score);
+  const safeScore = hasScore ? Math.min(100, Math.max(0, Math.round(score))) : null;
+  const scoreMeta = hasScore
+    ? getScoreMeta(safeScore)
+    : { label: 'Not available', color: palette.textMuted };
 
   const paintBackground = () => {
     doc.setFillColor(...hexToRgb(palette.pageBg));
@@ -143,39 +146,46 @@ export function exportReviewPdf({ result, filename, language, darkMode = true })
   doc.setLineWidth(2.4);
   doc.circle(cx, cy, r, 'S');
 
-  // Colored score ring arc approximation (smooth rounded polyline)
-  doc.setDrawColor(...hexToRgb(scoreMeta.color));
-  doc.setLineWidth(2.4);
-  doc.setLineCap('round');
-  const arcSteps = Math.max(8, Math.round((safeScore / 100) * 120));
-  const startAngle = -Math.PI / 2;
-  const endAngle = startAngle + (safeScore / 100) * Math.PI * 2;
-  if (safeScore > 0) {
-    let prevX = cx + r * Math.cos(startAngle);
-    let prevY = cy + r * Math.sin(startAngle);
-    for (let i = 1; i <= arcSteps; i++) {
-      const a = startAngle + ((endAngle - startAngle) * i) / arcSteps;
-      const nx = cx + r * Math.cos(a);
-      const ny = cy + r * Math.sin(a);
-      doc.line(prevX, prevY, nx, ny);
-      prevX = nx;
-      prevY = ny;
+  // Colored score ring arc approximation (only for valid numeric scores)
+  if (hasScore) {
+    doc.setDrawColor(...hexToRgb(scoreMeta.color));
+    doc.setLineWidth(2.4);
+    doc.setLineCap('round');
+    const arcSteps = Math.max(8, Math.round((safeScore / 100) * 120));
+    const startAngle = -Math.PI / 2;
+    const endAngle = startAngle + (safeScore / 100) * Math.PI * 2;
+    if (safeScore > 0) {
+      let prevX = cx + r * Math.cos(startAngle);
+      let prevY = cy + r * Math.sin(startAngle);
+      for (let i = 1; i <= arcSteps; i++) {
+        const a = startAngle + ((endAngle - startAngle) * i) / arcSteps;
+        const nx = cx + r * Math.cos(a);
+        const ny = cy + r * Math.sin(a);
+        doc.line(prevX, prevY, nx, ny);
+        prevX = nx;
+        prevY = ny;
+      }
     }
+    doc.setLineCap('butt');
+
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(13);
+    doc.setTextColor(...hexToRgb(scoreMeta.color));
+    doc.text(String(safeScore), cx, cy - 1.2, { align: 'center', baseline: 'middle' });
+
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(6.5);
+    doc.setTextColor(...hexToRgb(palette.textMuted));
+    doc.text('/ 100', cx, cy + 4.2, { align: 'center', baseline: 'middle' });
+  } else {
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(10.5);
+    doc.setTextColor(...hexToRgb(palette.textMuted));
+    doc.text('N/A', cx, cy, { align: 'center', baseline: 'middle' });
   }
-  doc.setLineCap('butt');
-
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(13);
-  doc.setTextColor(...hexToRgb(scoreMeta.color));
-  doc.text(String(safeScore), cx, cy - 1.2, { align: 'center', baseline: 'middle' });
-
-  doc.setFont('helvetica', 'normal');
-  doc.setFontSize(6.5);
-  doc.setTextColor(...hexToRgb(palette.textMuted));
-  doc.text('/ 100', cx, cy + 4.2, { align: 'center', baseline: 'middle' });
 
   // Score label pill centered below ring
-  const pillW = 20;
+  const pillW = hasScore ? 20 : 24;
   drawPill(doc, {
     x: cx - pillW / 2,
     y: y + 29.5,
@@ -185,7 +195,7 @@ export function exportReviewPdf({ result, filename, language, darkMode = true })
     bgHex: darkMode ? '#1e2030' : '#f1f5f9',
     borderHex: scoreMeta.color,
     textHex: scoreMeta.color,
-    fontSize: 7,
+    fontSize: hasScore ? 7 : 6.2,
   });
 
   // Right header metadata
@@ -244,7 +254,7 @@ export function exportReviewPdf({ result, filename, language, darkMode = true })
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(8);
   doc.setTextColor(...hexToRgb(palette.textMuted));
-  const countLine = `${bugs.length} bug${bugs.length !== 1 ? 's' : ''}   •   ${suggestions.length} suggestion${suggestions.length !== 1 ? 's' : ''}   •   ${improvements.length} improvement${improvements.length !== 1 ? 's' : ''}`;
+  const countLine = `${bugs.length} bug${bugs.length !== 1 ? 's' : ''}   •   ${suggestions.length} suggestion${suggestions.length !== 1 ? 's' : ''}   •   ${improvements.length} improvement${improvements.length !== 1 ? 's' : ''}${hasScore ? '' : '   •   Score not available'}`;
   doc.text(countLine, textX, y + 31.5, { baseline: 'middle' });
 
   y += headerH + 6;
@@ -270,7 +280,7 @@ export function exportReviewPdf({ result, filename, language, darkMode = true })
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(7.5);
     doc.setTextColor(...hexToRgb(palette.textMuted));
-    doc.text('AI SUMMARY', margin + 7, y + 6.5, { baseline: 'middle' });
+    doc.text(hasScore ? 'AI SUMMARY' : 'ANALYSIS SUMMARY', margin + 7, y + 6.5, { baseline: 'middle' });
 
     doc.setFont('helvetica', 'normal');
     doc.setFontSize(9.5);

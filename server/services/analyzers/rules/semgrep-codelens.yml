@@ -1,0 +1,261 @@
+# CodeLens Curated Local Semgrep Rule Pack (v1.0.0)
+# Server-owned, pinned, offline rule definitions. Never fetches remote rules.
+# Note: Static pattern matches indicate potential issues for review and do not
+# prove exploitability or confirm defects on their own.
+
+rules:
+  # ── Python ──────────────────────────────────────────────────────────────────
+  - id: codelens.python.security.eval
+    languages: [python]
+    severity: ERROR
+    message: "Avoid eval() on untrusted input; it can allow arbitrary code execution."
+    metadata:
+      category: security
+      confidence: HIGH
+    pattern: eval(...)
+
+  - id: codelens.python.security.exec
+    languages: [python]
+    severity: ERROR
+    message: "Avoid exec() on untrusted input; it can allow arbitrary code execution."
+    metadata:
+      category: security
+      confidence: HIGH
+    pattern: exec(...)
+
+  - id: codelens.python.security.subprocess-shell-true
+    languages: [python]
+    severity: ERROR
+    message: "subprocess call with shell=True may enable command injection if inputs are untrusted."
+    metadata:
+      category: security
+      confidence: MEDIUM
+    pattern: subprocess.$FUNC(..., shell=True, ...)
+
+  - id: codelens.python.security.pickle-loads
+    languages: [python]
+    severity: WARNING
+    message: "pickle.loads() can execute arbitrary code when deserializing untrusted data."
+    metadata:
+      category: security
+      confidence: MEDIUM
+    pattern: pickle.loads(...)
+
+  - id: codelens.python.security.yaml-unsafe-load
+    languages: [python]
+    severity: WARNING
+    message: "yaml.load() without SafeLoader can execute arbitrary Python objects; prefer yaml.safe_load()."
+    metadata:
+      category: security
+      confidence: HIGH
+    patterns:
+      - pattern: yaml.load($DATA)
+
+  # ── Java ────────────────────────────────────────────────────────────────────
+  - id: codelens.java.security.runtime-exec
+    languages: [java]
+    severity: ERROR
+    message: "Runtime.exec() may enable command injection if arguments include untrusted input."
+    metadata:
+      category: security
+      confidence: MEDIUM
+    pattern: Runtime.getRuntime().exec(...)
+
+  - id: codelens.java.security.object-input-stream
+    languages: [java]
+    severity: WARNING
+    message: "Deserializing untrusted streams with ObjectInputStream.readObject() can lead to remote code execution."
+    metadata:
+      category: security
+      confidence: MEDIUM
+    pattern: (ObjectInputStream $OIS).readObject()
+
+  - id: codelens.java.security.weak-hash
+    languages: [java]
+    severity: WARNING
+    message: "MD5 and SHA-1 are cryptographically weak hash algorithms; prefer SHA-256 or stronger."
+    metadata:
+      category: security
+      confidence: HIGH
+    pattern-either:
+      - pattern: MessageDigest.getInstance("MD5")
+      - pattern: MessageDigest.getInstance("SHA-1")
+      - pattern: MessageDigest.getInstance("SHA1")
+
+  # ── C ───────────────────────────────────────────────────────────────────────
+  - id: codelens.c.security.gets
+    languages: [c]
+    severity: ERROR
+    message: "gets() performs no bounds checking and causes buffer overflows; use fgets() instead."
+    metadata:
+      category: security
+      confidence: HIGH
+    pattern: gets(...)
+
+  - id: codelens.c.security.system
+    languages: [c]
+    severity: ERROR
+    message: "system() invokes a shell and may enable command injection with untrusted input."
+    metadata:
+      category: security
+      confidence: MEDIUM
+    pattern: system(...)
+
+  - id: codelens.c.security.strcpy
+    languages: [c]
+    severity: WARNING
+    message: "strcpy() does not check destination buffer bounds; prefer strncpy() or snprintf()."
+    metadata:
+      category: security
+      confidence: MEDIUM
+    pattern: strcpy(...)
+
+  # ── C++ ─────────────────────────────────────────────────────────────────────
+  - id: codelens.cpp.security.gets
+    languages: [cpp]
+    severity: ERROR
+    message: "gets() performs no bounds checking and causes buffer overflows; use std::getline() or fgets()."
+    metadata:
+      category: security
+      confidence: HIGH
+    pattern: gets(...)
+
+  - id: codelens.cpp.security.system
+    languages: [cpp]
+    severity: ERROR
+    message: "system() invokes a shell and may enable command injection with untrusted input."
+    metadata:
+      category: security
+      confidence: MEDIUM
+    pattern: system(...)
+
+  - id: codelens.cpp.security.strcpy
+    languages: [cpp]
+    severity: WARNING
+    message: "strcpy() does not check destination buffer bounds; prefer std::string or bounded copy helpers."
+    metadata:
+      category: security
+      confidence: MEDIUM
+    pattern: strcpy(...)
+
+  # ── Go ──────────────────────────────────────────────────────────────────────
+  - id: codelens.go.security.exec-shell
+    languages: [go]
+    severity: ERROR
+    message: "Invoking a shell via exec.Command may enable command injection if arguments are untrusted."
+    metadata:
+      category: security
+      confidence: MEDIUM
+    pattern-either:
+      - pattern: exec.Command("sh", "-c", ...)
+      - pattern: exec.Command("bash", "-c", ...)
+
+  - id: codelens.go.security.weak-md5
+    languages: [go]
+    severity: WARNING
+    message: "MD5 is cryptographically weak; consider crypto/sha256 instead."
+    metadata:
+      category: security
+      confidence: HIGH
+    pattern: md5.New()
+
+  # ── PHP ─────────────────────────────────────────────────────────────────────
+  - id: codelens.php.security.eval
+    languages: [php]
+    severity: ERROR
+    message: "Avoid eval() on untrusted input; it can allow arbitrary PHP code execution."
+    metadata:
+      category: security
+      confidence: HIGH
+    pattern: eval(...)
+
+  - id: codelens.php.security.shell-exec
+    languages: [php]
+    severity: ERROR
+    message: "Shell execution functions may enable command injection if passed untrusted input."
+    metadata:
+      category: security
+      confidence: MEDIUM
+    pattern-either:
+      - pattern: shell_exec(...)
+      - pattern: passthru(...)
+      - pattern: system(...)
+
+  - id: codelens.php.security.unserialize
+    languages: [php]
+    severity: WARNING
+    message: "unserialize() on untrusted input can lead to object injection vulnerabilities."
+    metadata:
+      category: security
+      confidence: MEDIUM
+    pattern: unserialize(...)
+
+  # ── Ruby ────────────────────────────────────────────────────────────────────
+  - id: codelens.ruby.security.eval
+    languages: [ruby]
+    severity: ERROR
+    message: "Avoid eval() on untrusted input; it can allow arbitrary code execution."
+    metadata:
+      category: security
+      confidence: HIGH
+    pattern: eval(...)
+
+  - id: codelens.ruby.security.marshal-load
+    languages: [ruby]
+    severity: WARNING
+    message: "Marshal.load() on untrusted input can allow arbitrary code execution."
+    metadata:
+      category: security
+      confidence: MEDIUM
+    pattern: Marshal.load(...)
+
+  # ── C# ──────────────────────────────────────────────────────────────────────
+  - id: codelens.csharp.security.binary-formatter
+    languages: [csharp]
+    severity: ERROR
+    message: "BinaryFormatter.Deserialize() is insecure and can lead to remote code execution."
+    metadata:
+      category: security
+      confidence: HIGH
+    pattern: (BinaryFormatter $BF).Deserialize(...)
+
+  - id: codelens.csharp.security.process-start
+    languages: [csharp]
+    severity: WARNING
+    message: "Validate arguments passed to Process.Start() to prevent command injection."
+    metadata:
+      category: security
+      confidence: LOW
+    pattern: Process.Start(...)
+
+  # ── JavaScript / TypeScript (security patterns beyond ESLint rules) ─────────
+  - id: codelens.js.security.inner-html
+    languages: [javascript, typescript]
+    severity: WARNING
+    message: "Assigning to innerHTML can introduce XSS if the value is not sanitized."
+    metadata:
+      category: security
+      confidence: MEDIUM
+    pattern: $EL.innerHTML = $VAL
+
+  - id: codelens.js.security.dangerously-set-inner-html
+    languages: [javascript, typescript]
+    severity: WARNING
+    message: "dangerouslySetInnerHTML can introduce XSS if HTML content is not strictly sanitized."
+    metadata:
+      category: security
+      confidence: MEDIUM
+    pattern-either:
+      - pattern: "<$TAG dangerouslySetInnerHTML={{ __html: $VAL }} ... />"
+      - pattern: "<$TAG dangerouslySetInnerHTML={{ __html: $VAL }} ...>...</$TAG>"
+
+  - id: codelens.js.security.child-process-exec
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: "child_process.exec() invokes a shell; prefer execFile() with an argument array."
+    metadata:
+      category: security
+      confidence: MEDIUM
+    pattern-either:
+      - pattern: child_process.exec(...)
+      - pattern: exec(...)
