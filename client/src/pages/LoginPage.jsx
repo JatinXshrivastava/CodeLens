@@ -32,7 +32,7 @@ export default function LoginPage() {
   };
 
   return (
-    <div className="min-h-screen flex items-center justify-center p-4 relative overflow-hidden">
+    <div className="min-h-screen min-h-[100dvh] flex items-center justify-center p-4 sm:p-6 relative overflow-hidden">
       {/* Background orbs */}
       <div className="absolute top-1/4 left-1/4 w-96 h-96 bg-brand-700/20 rounded-full blur-3xl pointer-events-none" />
       <div className="absolute bottom-1/4 right-1/4 w-80 h-80 bg-indigo-700/15 rounded-full blur-3xl pointer-events-none" />
@@ -54,7 +54,7 @@ export default function LoginPage() {
           >
             <Code2 className="w-8 h-8 text-white" />
           </motion.div>
-          <h1 className="text-3xl font-bold text-slate-900 dark:text-white mb-1">
+          <h1 className="text-2xl sm:text-3xl font-bold text-slate-900 dark:text-white mb-1 break-words">
             Welcome back to{' '}
             <span className="gradient-text">CodeLens AI</span>
           </h1>
@@ -62,7 +62,7 @@ export default function LoginPage() {
         </div>
 
         {/* Card */}
-        <div className="glass-card p-8">
+        <div className="glass-card p-5 sm:p-8">
           <form onSubmit={submit} noValidate className="space-y-5">
             <div>
               <label className="block text-sm font-medium text-slate-700 dark:text-white/70 mb-2">Email address</label>

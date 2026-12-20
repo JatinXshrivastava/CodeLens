@@ -1,3 +1,4 @@
+const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
 const { analyzeCode, MAX_CODE_LENGTH } = require('../services/geminiService');
@@ -9,6 +10,61 @@ const {
 } = require('../services/githubService');
 const { detectLanguage, getDefaultFilename } = require('../utils/languages');
 const Review = require('../models/Review');
+
+function logPhase(level, fields) {
+  const line = JSON.stringify({
+    ts: new Date().toISOString(),
+    component: 'analyzeController',
+    ...fields,
+  });
+  if (level === 'error') console.error(line);
+  else if (level === 'warn') console.warn(line);
+  else console.log(line);
+}
+
+/**
+ * Create a per-request AbortController tied solely to client disconnect on this response.
+ * Uses res.on('close') with !res.writableEnded so request-body completion does not falsely abort.
+ */
+function createRequestAbortContext(res) {
+  const controller = new AbortController();
+  const onClose = () => {
+    if (!res.writableEnded) {
+      controller.abort();
+    }
+  };
+  res.on('close', onClose);
+  return {
+    signal: controller.signal,
+    cleanup: () => res.off('close', onClose),
+  };
+}
+
+function sendErrorResponse(res, err, fallbackMessage, requestMeta) {
+  if (res.writableEnded || res.headersSent) return;
+
+  if (err?.category === 'REQUEST_CANCELLED') {
+    logPhase('warn', { ...requestMeta, phase: 'total_request', category: 'REQUEST_CANCELLED', outcome: 'cancelled' });
+    return res.status(499).json({ message: 'Analysis request was cancelled.' });
+  }
+
+  const status = err?.statusCode || 500;
+  if (status === 429 && err?.retryAfter) {
+    res.set('Retry-After', String(err.retryAfter));
+  }
+
+  logPhase('error', {
+    ...requestMeta,
+    phase: 'total_request',
+    providerStatus: err?.providerStatus ?? null,
+    finishReason: err?.finishReason ?? null,
+    blockReason: err?.blockReason ?? null,
+    category: err?.category || (status >= 500 ? 'INTERNAL_ERROR' : 'CLIENT_ERROR'),
+    outcome: 'error',
+  });
+
+  return res.status(status).json({ message: err?.message || fallbackMessage });
+}
 
 function isBinaryBuffer(buffer) {
   if (buffer.includes(0)) return true;
@@ -32,7 +88,13 @@ function cleanupTempFile(filePath) {
 
 // ─── POST /api/analyze ────────────────────────────────────────────────────────
 const analyzeFromText = async (req, res) => {
+  const requestId = crypto.randomUUID();
+  const source = 'paste';
+  const reqStart = Date.now();
+  const abortCtx = createRequestAbortContext(res);
+
   try {
+    const valStart = Date.now();
     const { code, language, filename } = req.body;
 
     if (typeof code !== 'string' || code.trim().length === 0) {
@@ -46,29 +108,75 @@ const analyzeFromText = async (req, res) => {
     const rawLanguage = typeof language === 'string' ? language.trim().toLowerCase() : '';
     const lang = rawLanguage || (rawFilename ? detectLanguage(rawFilename) : 'javascript');
     const safeFilename = rawFilename || getDefaultFilename(lang);
-    const result = await analyzeCode(code, lang, safeFilename);
 
-    const review = await Review.create({
-      userId: req.user._id,
-      filename: safeFilename,
-      language: lang,
-      originalCode: code,
-      result,
-      source: 'paste',
+    logPhase('info', { requestId, source, phase: 'input_validation', durationMs: Date.now() - valStart, outcome: 'ok' });
+
+    const result = await analyzeCode(code, lang, safeFilename, {
+      requestId,
+      source,
+      signal: abortCtx.signal,
     });
+
+    if (abortCtx.signal.aborted) {
+      return sendErrorResponse(
+        res,
+        { category: 'REQUEST_CANCELLED', statusCode: 499 },
+        'Analysis request was cancelled.',
+        { requestId, source, durationMs: Date.now() - reqStart }
+      );
+    }
+
+    const dbStart = Date.now();
+    let review;
+    try {
+      review = await Review.create({
+        userId: req.user._id,
+        filename: safeFilename,
+        language: lang,
+        originalCode: code,
+        result,
+        source,
+      });
+    } catch (dbErr) {
+      logPhase('error', {
+        requestId,
+        source,
+        phase: 'database_persistence',
+        durationMs: Date.now() - dbStart,
+        category: 'DATABASE_ERROR',
+        outcome: 'error',
+      });
+      const wrapped = new Error('Failed to save review. Please try again.');
+      wrapped.statusCode = 500;
+      wrapped.category = 'DATABASE_ERROR';
+      throw wrapped;
+    }
+
+    logPhase('info', { requestId, source, phase: 'database_persistence', durationMs: Date.now() - dbStart, outcome: 'ok' });
+    logPhase('info', { requestId, source, phase: 'total_request', durationMs: Date.now() - reqStart, outcome: 'ok' });
 
     res.json({ reviewId: review._id, filename: review.filename, language: lang, result, createdAt: review.createdAt });
   } catch (err) {
-    console.error('analyzeFromText error:', err?.statusCode || err?.name || 'Error');
-    const status = err.statusCode || 500;
-    res.status(status).json({ message: err.message || 'Code analysis failed.' });
+    sendErrorResponse(res, err, 'Code analysis failed.', {
+      requestId,
+      source,
+      durationMs: Date.now() - reqStart,
+    });
+  } finally {
+    abortCtx.cleanup();
   }
 };
 
 // ─── POST /api/analyze/upload ─────────────────────────────────────────────────
 const analyzeFromUpload = async (req, res) => {
+  const requestId = crypto.randomUUID();
+  const source = 'upload';
+  const reqStart = Date.now();
   const tempPath = req.file?.path;
+  const abortCtx = createRequestAbortContext(res);
+
   try {
+    const valStart = Date.now();
     if (!req.file) {
       return res.status(400).json({ message: 'No file was uploaded.' });
     }
@@ -99,23 +207,63 @@ const analyzeFromUpload = async (req, res) => {
 
     const filename = path.basename(req.file.originalname || 'uploaded-file');
     const language = detectLanguage(filename);
-    const result = await analyzeCode(code, language, filename);
 
-    const review = await Review.create({
-      userId: req.user._id,
-      filename,
-      language,
-      originalCode: code,
-      result,
-      source: 'upload',
+    logPhase('info', { requestId, source, phase: 'input_validation', durationMs: Date.now() - valStart, outcome: 'ok' });
+
+    const result = await analyzeCode(code, language, filename, {
+      requestId,
+      source,
+      signal: abortCtx.signal,
     });
+
+    if (abortCtx.signal.aborted) {
+      return sendErrorResponse(
+        res,
+        { category: 'REQUEST_CANCELLED', statusCode: 499 },
+        'Analysis request was cancelled.',
+        { requestId, source, durationMs: Date.now() - reqStart }
+      );
+    }
+
+    const dbStart = Date.now();
+    let review;
+    try {
+      review = await Review.create({
+        userId: req.user._id,
+        filename,
+        language,
+        originalCode: code,
+        result,
+        source,
+      });
+    } catch (dbErr) {
+      logPhase('error', {
+        requestId,
+        source,
+        phase: 'database_persistence',
+        durationMs: Date.now() - dbStart,
+        category: 'DATABASE_ERROR',
+        outcome: 'error',
+      });
+      const wrapped = new Error('Failed to save review. Please try again.');
+      wrapped.statusCode = 500;
+      wrapped.category = 'DATABASE_ERROR';
+      throw wrapped;
+    }
+
+    logPhase('info', { requestId, source, phase: 'database_persistence', durationMs: Date.now() - dbStart, outcome: 'ok' });
+    logPhase('info', { requestId, source, phase: 'total_request', durationMs: Date.now() - reqStart, outcome: 'ok' });
 
     res.json({ reviewId: review._id, filename, language, result, createdAt: review.createdAt });
   } catch (err) {
     cleanupTempFile(tempPath);
-    console.error('analyzeFromUpload error:', err?.statusCode || err?.name || 'Error');
-    const status = err.statusCode || 500;
-    res.status(status).json({ message: err.message || 'File analysis failed.' });
+    sendErrorResponse(res, err, 'File analysis failed.', {
+      requestId,
+      source,
+      durationMs: Date.now() - reqStart,
+    });
+  } finally {
+    abortCtx.cleanup();
   }
 };
 
@@ -141,7 +289,13 @@ const fetchGitHubFiles = async (req, res) => {
 
 // ─── POST /api/analyze/github/file ───────────────────────────────────────────
 const analyzeGitHubFile = async (req, res) => {
+  const requestId = crypto.randomUUID();
+  const source = 'github';
+  const reqStart = Date.now();
+  const abortCtx = createRequestAbortContext(res);
+
   try {
+    const valStart = Date.now();
     const { owner, repo, branch, path: filePath, filename, githubUrl, downloadUrl } = req.body;
 
     let target;
@@ -157,7 +311,21 @@ const analyzeGitHubFile = async (req, res) => {
       return res.status(400).json({ message: 'Repository owner, repo, and file path are required.' });
     }
 
+    logPhase('info', { requestId, source, phase: 'input_validation', durationMs: Date.now() - valStart, outcome: 'ok' });
+
+    const ghStart = Date.now();
     const code = await fetchRepoFile(target);
+    logPhase('info', { requestId, source, phase: 'github_retrieval', durationMs: Date.now() - ghStart, outcome: 'ok' });
+
+    if (abortCtx.signal.aborted) {
+      return sendErrorResponse(
+        res,
+        { category: 'REQUEST_CANCELLED', statusCode: 499 },
+        'Analysis request was cancelled.',
+        { requestId, source, durationMs: Date.now() - reqStart }
+      );
+    }
+
     if (typeof code !== 'string' || code.trim().length === 0) {
       return res.status(400).json({ message: 'Could not read file content. File may be empty or binary.' });
     }
@@ -167,18 +335,51 @@ const analyzeGitHubFile = async (req, res) => {
 
     const safeFilename = path.basename(filename || target.path);
     const language = detectLanguage(safeFilename);
-    const result = await analyzeCode(code, language, safeFilename);
-    const safeGithubUrl = `https://github.com/${target.owner}/${target.repo}`;
-
-    const review = await Review.create({
-      userId: req.user._id,
-      filename: safeFilename,
-      language,
-      originalCode: code,
-      result,
-      source: 'github',
-      githubUrl: safeGithubUrl,
+    const result = await analyzeCode(code, language, safeFilename, {
+      requestId,
+      source,
+      signal: abortCtx.signal,
     });
+
+    if (abortCtx.signal.aborted) {
+      return sendErrorResponse(
+        res,
+        { category: 'REQUEST_CANCELLED', statusCode: 499 },
+        'Analysis request was cancelled.',
+        { requestId, source, durationMs: Date.now() - reqStart }
+      );
+    }
+
+    const safeGithubUrl = `https://github.com/${target.owner}/${target.repo}`;
+    const dbStart = Date.now();
+    let review;
+    try {
+      review = await Review.create({
+        userId: req.user._id,
+        filename: safeFilename,
+        language,
+        originalCode: code,
+        result,
+        source,
+        githubUrl: safeGithubUrl,
+      });
+    } catch (dbErr) {
+      logPhase('error', {
+        requestId,
+        source,
+        phase: 'database_persistence',
+        durationMs: Date.now() - dbStart,
+        category: 'DATABASE_ERROR',
+        outcome: 'error',
+      });
+      const wrapped = new Error('Failed to save review. Please try again.');
+      wrapped.statusCode = 500;
+      wrapped.category = 'DATABASE_ERROR';
+      throw wrapped;
+    }
+
+    logPhase('info', { requestId, source, phase: 'database_persistence', durationMs: Date.now() - dbStart, outcome: 'ok' });
+    logPhase('info', { requestId, source, phase: 'total_request', durationMs: Date.now() - reqStart, outcome: 'ok' });
 
     res.json({
       reviewId: review._id,
@@ -191,9 +392,13 @@ const analyzeGitHubFile = async (req, res) => {
       createdAt: review.createdAt,
     });
   } catch (err) {
-    console.error('analyzeGitHubFile error:', err?.statusCode || err?.name || 'Error');
-    const status = err.statusCode || 500;
-    res.status(status).json({ message: err.message || 'GitHub file analysis failed.' });
+    sendErrorResponse(res, err, 'GitHub file analysis failed.', {
+      requestId,
+      source,
+      durationMs: Date.now() - reqStart,
+    });
+  } finally {
+    abortCtx.cleanup();
   }
 };
 

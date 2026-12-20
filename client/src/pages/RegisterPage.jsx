@@ -53,7 +53,7 @@ export default function RegisterPage() {
     ? 'strong' : form.password.length >= 6 ? 'medium' : form.password.length > 0 ? 'weak' : '';
 
   return (
-    <div className="min-h-screen flex items-center justify-center p-4 relative overflow-hidden">
+    <div className="min-h-screen min-h-[100dvh] flex items-center justify-center p-4 sm:p-6 relative overflow-hidden">
       <div className="absolute top-1/3 right-1/4 w-96 h-96 bg-brand-700/15 rounded-full blur-3xl pointer-events-none" />
       <div className="absolute bottom-1/4 left-1/4 w-80 h-80 bg-indigo-700/12 rounded-full blur-3xl pointer-events-none" />
 
@@ -74,13 +74,13 @@ export default function RegisterPage() {
           >
             <Code2 className="w-8 h-8 text-white" />
           </motion.div>
-          <h1 className="text-3xl font-bold text-slate-900 dark:text-white mb-1">
+          <h1 className="text-2xl sm:text-3xl font-bold text-slate-900 dark:text-white mb-1 break-words">
             Join <span className="gradient-text">CodeLens AI</span>
           </h1>
           <p className="text-slate-500 dark:text-white/40 text-sm">Your AI-powered senior developer</p>
         </div>
 
-        <div className="glass-card p-8">
+        <div className="glass-card p-5 sm:p-8">
           <form onSubmit={submit} noValidate className="space-y-4">
             <div>
               <label className="block text-sm font-medium text-slate-700 dark:text-white/70 mb-2">Full Name</label>

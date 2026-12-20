@@ -11,10 +11,10 @@ const sourceIcon = { paste: '📝', upload: '📤', github: '🐙' };
 
 function StatCard({ label, value, color = '#8b5cf6', sublabel }) {
   return (
-    <div className="glass-card p-3 text-center">
-      <div className="text-2xl font-black mb-0.5" style={{ color }}>{value}</div>
-      <div className="text-slate-500 dark:text-white/40 text-xs">{label}</div>
-      {sublabel && <div className="text-slate-400 dark:text-white/30 text-[11px] mt-0.5 truncate">{sublabel}</div>}
+    <div className="glass-card p-2.5 sm:p-3 text-center min-w-0">
+      <div className="text-lg sm:text-2xl font-black mb-0.5 truncate" style={{ color }}>{value}</div>
+      <div className="text-slate-500 dark:text-white/40 text-[11px] sm:text-xs truncate">{label}</div>
+      {sublabel && <div className="text-slate-400 dark:text-white/30 text-[10px] sm:text-[11px] mt-0.5 truncate">{sublabel}</div>}
     </div>
   );
 }
@@ -111,7 +111,7 @@ export default function HistoryPanel({ onLoadReview, onReviewDeleted }) {
       {/* Stats */}
       {stats && (
         <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="space-y-3">
-          <div className="grid grid-cols-3 gap-3">
+          <div className="grid grid-cols-3 gap-2 sm:gap-3">
             <StatCard label="Total Reviews" value={stats.totalReviews} color="#8b5cf6" />
             <StatCard label="Avg. Score"    value={`${stats.avgScore}/100`} color={scoreColor(stats.avgScore)} />
             <StatCard
@@ -152,12 +152,14 @@ export default function HistoryPanel({ onLoadReview, onReviewDeleted }) {
               </div>
             ) : selected && (
               <>
-                <div className="flex items-start justify-between gap-4">
-                  <div className="flex items-center gap-3 min-w-0">
-                    <ScoreGauge score={selected.result?.score ?? 0} size={88} shouldAnimate={false} />
-                    <div className="min-w-0">
-                      <div className="text-slate-900 dark:text-white font-semibold text-sm truncate">{selected.filename}</div>
-                      <div className="flex items-center gap-2 mt-1 flex-wrap text-xs text-slate-500 dark:text-white/40">
+                <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3 sm:gap-4">
+                  <div className="flex flex-col sm:flex-row sm:items-center gap-3 min-w-0">
+                    <div className="self-center sm:self-auto shrink-0">
+                      <ScoreGauge score={selected.result?.score ?? 0} size={88} shouldAnimate={false} />
+                    </div>
+                    <div className="min-w-0 text-center sm:text-left">
+                      <div className="text-slate-900 dark:text-white font-semibold text-sm break-all">{selected.filename}</div>
+                      <div className="flex items-center justify-center sm:justify-start gap-2 mt-1 flex-wrap text-xs text-slate-500 dark:text-white/40">
                         <span className="badge badge-success">{selected.language}</span>
                         <span>{sourceIcon[selected.source] || '📝'} {selected.source}</span>
                         <span>{formatDate(selected.createdAt)}</span>
@@ -167,10 +169,10 @@ export default function HistoryPanel({ onLoadReview, onReviewDeleted }) {
                           href={selected.githubUrl}
                           target="_blank"
                           rel="noreferrer"
-                          className="inline-flex items-center gap-1 text-xs text-brand-600 dark:text-brand-400 hover:text-brand-700 dark:hover:text-brand-300 mt-1"
+                          className="inline-flex items-center gap-1 text-xs text-brand-600 dark:text-brand-400 hover:text-brand-700 dark:hover:text-brand-300 mt-1 break-all"
                         >
-                          <ExternalLink className="w-3 h-3" />
-                          {selected.githubUrl}
+                          <ExternalLink className="w-3 h-3 shrink-0" />
+                          <span className="break-all">{selected.githubUrl}</span>
                         </a>
                       )}
                     </div>
@@ -179,20 +181,20 @@ export default function HistoryPanel({ onLoadReview, onReviewDeleted }) {
                     type="button"
                     onClick={() => setSelected(null)}
                     aria-label="Close review details"
-                    className="p-1.5 rounded-lg text-slate-400 dark:text-white/30 hover:text-slate-700 dark:hover:text-white/70 hover:bg-slate-100 dark:hover:bg-white/[0.05] transition-colors shrink-0"
+                    className="self-end sm:self-auto order-first sm:order-last p-1.5 rounded-lg text-slate-400 dark:text-white/30 hover:text-slate-700 dark:hover:text-white/70 hover:bg-slate-100 dark:hover:bg-white/[0.05] transition-colors shrink-0"
                   >
                     <X className="w-4 h-4" />
                   </button>
                 </div>
 
                 {selected.result?.summary && (
-                  <p className="text-slate-700 dark:text-white/70 text-xs leading-relaxed border-l-2 border-brand-500/60 pl-3">
+                  <p className="text-slate-700 dark:text-white/70 text-xs leading-relaxed border-l-2 border-brand-500/60 pl-3 break-words">
                     {selected.result.summary}
                   </p>
                 )}
 
-                <div className="flex items-center justify-between gap-3 flex-wrap pt-1">
-                  <div className="flex items-center gap-3 text-xs text-slate-500 dark:text-white/50">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-1">
+                  <div className="flex items-center gap-3 flex-wrap text-xs text-slate-500 dark:text-white/50">
                     <span>{selected.result?.bugs?.length || 0} bugs</span>
                     <span>{selected.result?.suggestions?.length || 0} suggestions</span>
                     <span>{selected.result?.improvements?.length || 0} improvements</span>
@@ -201,7 +203,7 @@ export default function HistoryPanel({ onLoadReview, onReviewDeleted }) {
                     id="reopen-review-btn"
                     type="button"
                     onClick={handleReopen}
-                    className="btn-primary h-8 px-4 text-xs"
+                    className="btn-primary h-8 px-4 text-xs w-full sm:w-auto"
                   >
                     <RotateCcw className="w-3.5 h-3.5" />
                     Reopen in Analyzer
@@ -263,7 +265,7 @@ export default function HistoryPanel({ onLoadReview, onReviewDeleted }) {
                       handleSelect(review);
                     }
                   }}
-                  className={`w-full flex items-center gap-3 px-4 py-3.5 text-left transition-all hover:bg-slate-100/80 dark:hover:bg-white/[0.04] cursor-pointer group ${
+                  className={`w-full flex items-center gap-2.5 sm:gap-3 px-3 sm:px-4 py-3 sm:py-3.5 text-left transition-all hover:bg-slate-100/80 dark:hover:bg-white/[0.04] cursor-pointer group ${
                     selected?._id === review._id ? 'bg-brand-500/10 dark:bg-brand-700/10 border-l-2 border-brand-500' : ''
                   }`}
                 >

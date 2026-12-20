@@ -12,7 +12,7 @@ const LoadingOverlay = ({ message = 'AI is reviewing your code...', subMessage =
     <motion.div
       initial={{ scale: 0.9, y: 20 }}
       animate={{ scale: 1, y: 0 }}
-      className="glass-card p-10 flex flex-col items-center gap-6 max-w-sm w-full mx-4"
+      className="glass-card p-6 sm:p-10 flex flex-col items-center gap-5 sm:gap-6 max-w-sm w-full mx-4"
     >
       {/* Animated Brain Icon */}
       <div className="relative">

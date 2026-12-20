@@ -56,7 +56,7 @@ export default function ScoreGauge({ score = 0, size = 160, shouldAnimate = true
             initial={{ opacity: 0, scale: 0.5 }}
             animate={{ opacity: 1, scale: 1 }}
             transition={{ delay: 0.5, type: 'spring', stiffness: 200 }}
-            className="text-4xl font-black"
+            className={`${size <= 96 ? 'text-2xl' : size <= 128 ? 'text-3xl' : 'text-4xl'} font-black leading-none`}
             style={{ color: cfg.color, textShadow: `0 0 20px ${cfg.glow}` }}
           >
             {score}

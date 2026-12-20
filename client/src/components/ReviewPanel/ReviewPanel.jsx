@@ -95,34 +95,36 @@ export default function ReviewPanel({ result, filename, language }) {
   };
 
   return (
-    <div className="flex flex-col gap-4 h-full overflow-y-auto panel-scroll pr-1">
+    <div className="flex flex-col gap-3 sm:gap-4 lg:h-full lg:overflow-y-auto panel-scroll lg:pr-1 min-w-0">
       {/* Header */}
-      <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="glass-card p-5">
-        <div className="flex items-start justify-between gap-4 flex-wrap">
-          <div className="flex items-center gap-4">
-            <ScoreGauge score={score} size={120} />
-            <div>
+      <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="glass-card p-4 sm:p-5 min-w-0">
+        <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4">
+          <div className="flex flex-col sm:flex-row sm:items-center gap-3 sm:gap-4 min-w-0">
+            <div className="self-center sm:self-auto shrink-0">
+              <ScoreGauge score={score} size={112} />
+            </div>
+            <div className="min-w-0 text-center sm:text-left">
               <h2 className="text-slate-900 dark:text-white font-bold text-lg mb-1">Review Complete</h2>
               {filename && (
-                <div className="flex items-center gap-2 mb-2">
+                <div className="flex items-center justify-center sm:justify-start gap-2 mb-2 flex-wrap min-w-0">
                   <span className="text-slate-400 dark:text-white/40 text-xs">📄</span>
-                  <span className="text-slate-600 dark:text-white/60 text-xs font-mono">{filename}</span>
+                  <span className="text-slate-600 dark:text-white/60 text-xs font-mono break-all">{filename}</span>
                   {language && (
-                    <span className="badge badge-success text-xs">{language}</span>
+                    <span className="badge badge-success text-xs shrink-0">{language}</span>
                   )}
                 </div>
               )}
-              <div className="flex items-center gap-3 flex-wrap">
+              <div className="flex items-center justify-center sm:justify-start gap-x-3 gap-y-1.5 flex-wrap">
                 <div className="flex items-center gap-1.5">
-                  <Bug className="w-3.5 h-3.5 text-red-500 dark:text-red-400" />
+                  <Bug className="w-3.5 h-3.5 text-red-500 dark:text-red-400 shrink-0" />
                   <span className="text-slate-600 dark:text-white/50 text-xs">{bugs.length} bug{bugs.length !== 1 ? 's' : ''}</span>
                 </div>
                 <div className="flex items-center gap-1.5">
-                  <Lightbulb className="w-3.5 h-3.5 text-amber-500 dark:text-amber-400" />
+                  <Lightbulb className="w-3.5 h-3.5 text-amber-500 dark:text-amber-400 shrink-0" />
                   <span className="text-slate-600 dark:text-white/50 text-xs">{suggestions.length} suggestion{suggestions.length !== 1 ? 's' : ''}</span>
                 </div>
                 <div className="flex items-center gap-1.5">
-                  <TrendingUp className="w-3.5 h-3.5 text-brand-600 dark:text-brand-400" />
+                  <TrendingUp className="w-3.5 h-3.5 text-brand-600 dark:text-brand-400 shrink-0" />
                   <span className="text-slate-600 dark:text-white/50 text-xs">{improvements.length} improvement{improvements.length !== 1 ? 's' : ''}</span>
                 </div>
               </div>
@@ -132,7 +134,7 @@ export default function ReviewPanel({ result, filename, language }) {
             id="export-pdf-btn"
             onClick={exportPDF}
             disabled={exporting}
-            className="btn-secondary text-xs h-9 px-4 shrink-0"
+            className="btn-secondary text-xs h-9 px-4 w-full sm:w-auto shrink-0"
           >
             <Download className="w-3.5 h-3.5" />
             {exporting ? 'Exporting...' : 'Export PDF'}
@@ -168,7 +170,7 @@ export default function ReviewPanel({ result, filename, language }) {
             return (
               <motion.div key={i} initial={{ opacity: 0, x: -8 }} animate={{ opacity: 1, x: 0 }}
                 transition={{ delay: i * 0.05 }}
-                className="flex items-start gap-3 p-3 rounded-xl"
+                className="flex items-start gap-2.5 sm:gap-3 p-3 rounded-xl flex-wrap sm:flex-nowrap min-w-0"
                 style={{ background: 'rgba(239,68,68,0.06)', border: '1px solid rgba(239,68,68,0.12)' }}
               >
                 <SevIcon className="w-4 h-4 text-red-500 dark:text-red-400 mt-0.5 shrink-0" />
@@ -176,9 +178,9 @@ export default function ReviewPanel({ result, filename, language }) {
                   {bug.line && (
                     <span className="text-xs font-mono text-red-600 dark:text-red-400/70 mb-1 block">Line {bug.line}</span>
                   )}
-                  <p className="text-slate-800 dark:text-white/80 text-sm leading-relaxed">{bug.description}</p>
+                  <p className="text-slate-800 dark:text-white/80 text-sm leading-relaxed break-words">{bug.description}</p>
                 </div>
-                <span className={cfg.cls}>{cfg.label}</span>
+                <span className={`${cfg.cls} shrink-0`}>{cfg.label}</span>
               </motion.div>
             );
           }}
@@ -199,9 +201,9 @@ export default function ReviewPanel({ result, filename, language }) {
               className="p-3 rounded-xl"
               style={{ background: 'rgba(245,158,11,0.06)', border: '1px solid rgba(245,158,11,0.12)' }}
             >
-              <p className="text-slate-800 dark:text-white/80 text-sm leading-relaxed">{s.description}</p>
+              <p className="text-slate-800 dark:text-white/80 text-sm leading-relaxed break-words">{s.description}</p>
               {s.example && s.example.trim() && (
-                <pre className="mt-2 text-xs font-mono text-amber-900 dark:text-amber-300/70 bg-amber-500/10 dark:bg-black/20 p-2 rounded-lg overflow-x-auto whitespace-pre-wrap">{s.example}</pre>
+                <pre className="mt-2 text-xs font-mono text-amber-900 dark:text-amber-300/70 bg-amber-500/10 dark:bg-black/20 p-2.5 rounded-lg overflow-x-auto max-w-full whitespace-pre-wrap break-words">{s.example}</pre>
               )}
             </motion.div>
           )}
@@ -223,7 +225,7 @@ export default function ReviewPanel({ result, filename, language }) {
               style={{ background: 'rgba(139,92,246,0.06)', border: '1px solid rgba(139,92,246,0.12)' }}
             >
               <div className="w-1.5 h-1.5 rounded-full bg-brand-500 dark:bg-brand-400 mt-2 shrink-0" />
-              <p className="text-slate-800 dark:text-white/80 text-sm leading-relaxed">{imp.description}</p>
+              <p className="text-slate-800 dark:text-white/80 text-sm leading-relaxed break-words min-w-0 flex-1">{imp.description}</p>
             </motion.div>
           )}
         />

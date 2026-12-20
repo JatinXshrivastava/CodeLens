@@ -60,6 +60,16 @@ export default function CodeInputPanel({ onResult, onLoading, loading, restoredR
   const [uploadFile,setUploadFile]=useState(null);
   const ghRequestIdRef = useRef(0);
   const lastRestoreKeyRef = useRef(null);
+  const submitLockRef = useRef(false);
+  const analyzeAbortRef = useRef(null);
+
+  // Abort any in-flight analysis request if component unmounts
+  useEffect(() => {
+    return () => {
+      analyzeAbortRef.current?.abort();
+      submitLockRef.current = false;
+    };
+  }, []);
 
   // Restore original code, exact language, and filename only on explicit reopen from History
   useEffect(() => {
@@ -127,6 +137,7 @@ export default function CodeInputPanel({ onResult, onLoading, loading, restoredR
 
   /* ── Analyze paste/editor ── */
   const analyzePaste = async () => {
+    if (submitLockRef.current || loading) return;
     if (!code.trim() || code === DEFAULT_EDITOR_PLACEHOLDER) {
       return toast.error('Please enter some code first.');
     }
@@ -134,39 +145,51 @@ export default function CodeInputPanel({ onResult, onLoading, loading, restoredR
       return toast.error(`Code is too long (${code.length.toLocaleString()} / ${MAX_CODE_LENGTH.toLocaleString()} characters).`);
     }
     const targetFilename = filename.trim() || getDefaultFilename(language);
+    const controller = new AbortController();
+    analyzeAbortRef.current = controller;
+    submitLockRef.current = true;
     onLoading(true);
     try {
-      const { data } = await analyzeAPI.analyzeText({
-        code,
-        language,
-        filename: targetFilename,
-      });
+      const { data } = await analyzeAPI.analyzeText(
+        { code, language, filename: targetFilename },
+        { signal: controller.signal }
+      );
       onResult(data);
       toast.success('Analysis complete! 🎉');
     } catch (err) {
+      if (err.code === 'ERR_CANCELED') return;
       toast.error(err.response?.data?.message || 'Analysis failed.');
     } finally {
+      if (analyzeAbortRef.current === controller) analyzeAbortRef.current = null;
+      submitLockRef.current = false;
       onLoading(false);
     }
   };
 
   /* ── Analyze uploaded file ── */
   const analyzeUpload = async () => {
+    if (submitLockRef.current || loading) return;
     if (!uploadFile) return toast.error('Please drop or select a file first.');
     if (uploadFile.size === 0) {
       setUploadFile(null);
       return toast.error('Uploaded file is empty. Please select a file containing source code.');
     }
+    const controller = new AbortController();
+    analyzeAbortRef.current = controller;
+    submitLockRef.current = true;
     onLoading(true);
     try {
       const fd = new FormData();
       fd.append('file', uploadFile);
-      const { data } = await analyzeAPI.analyzeFile(fd);
+      const { data } = await analyzeAPI.analyzeFile(fd, { signal: controller.signal });
       onResult(data);
       toast.success('File analyzed! 🎉');
     } catch (err) {
+      if (err.code === 'ERR_CANCELED') return;
       toast.error(err.response?.data?.message || 'File analysis failed.');
     } finally {
+      if (analyzeAbortRef.current === controller) analyzeAbortRef.current = null;
+      submitLockRef.current = false;
       onLoading(false);
     }
   };
@@ -253,7 +276,7 @@ export default function CodeInputPanel({ onResult, onLoading, loading, restoredR
 
   /* ── Analyze currently selected GitHub file ── */
   const analyzeSelectedGhFile = async () => {
-    if (!ghSelectedFile || loading || ghLoading) return;
+    if (submitLockRef.current || !ghSelectedFile || loading || ghLoading) return;
     const owner = ghSelectedFile.owner || ghRepo?.owner;
     const repo = ghSelectedFile.repo || ghRepo?.repo;
     const branch = ghSelectedFile.branch || ghRepo?.branch || undefined;
@@ -261,21 +284,30 @@ export default function CodeInputPanel({ onResult, onLoading, loading, restoredR
       return toast.error('Cannot analyze this file.');
     }
 
+    const controller = new AbortController();
+    analyzeAbortRef.current = controller;
+    submitLockRef.current = true;
     onLoading(true);
     try {
-      const { data } = await analyzeAPI.analyzeGitHubFile({
-        owner,
-        repo,
-        branch,
-        path: ghSelectedFile.path,
-        filename: ghSelectedFile.name,
-        githubUrl: `https://github.com/${owner}/${repo}`,
-      });
+      const { data } = await analyzeAPI.analyzeGitHubFile(
+        {
+          owner,
+          repo,
+          branch,
+          path: ghSelectedFile.path,
+          filename: ghSelectedFile.name,
+          githubUrl: `https://github.com/${owner}/${repo}`,
+        },
+        { signal: controller.signal }
+      );
       onResult(data);
       toast.success(`${ghSelectedFile.name} analyzed! 🎉`);
     } catch (err) {
+      if (err.code === 'ERR_CANCELED') return;
       toast.error(err.response?.data?.message || 'Analysis failed.');
     } finally {
+      if (analyzeAbortRef.current === controller) analyzeAbortRef.current = null;
+      submitLockRef.current = false;
       onLoading(false);
     }
   };
@@ -286,20 +318,27 @@ export default function CodeInputPanel({ onResult, onLoading, loading, restoredR
   return (
     <div className="glass-card flex flex-col h-full overflow-hidden">
       {/* Tab bar */}
-      <div className="flex items-center gap-1 p-3 border-b border-slate-200 dark:border-white/[0.06] shrink-0 overflow-x-auto">
-        {TABS.map(({ id, icon: Icon, label }) => (
-          <button key={id} id={`tab-${id}`} onClick={() => handleTabChange(id)} className={`tab-btn ${tab === id ? 'active' : ''}`}>
-            <Icon className="w-3.5 h-3.5" />
-            {label}
-          </button>
-        ))}
+      <div className="flex flex-wrap items-center gap-1.5 p-2.5 sm:p-3 border-b border-slate-200 dark:border-white/[0.06] shrink-0">
+        <div className="flex items-center gap-1 flex-wrap min-w-0">
+          {TABS.map(({ id, icon: Icon, label }) => (
+            <button
+              key={id}
+              id={`tab-${id}`}
+              onClick={() => handleTabChange(id)}
+              className={`tab-btn px-2.5 sm:px-4 py-2 sm:py-2.5 text-xs sm:text-sm ${tab === id ? 'active' : ''}`}
+            >
+              <Icon className="w-3.5 h-3.5 shrink-0" />
+              {label}
+            </button>
+          ))}
+        </div>
         {tab === 'paste' && (
-          <div className="ml-auto shrink-0">
+          <div className="w-full sm:w-auto sm:ml-auto shrink-0">
             <select
               id="language-select"
               value={language}
               onChange={(e) => setLanguage(e.target.value)}
-              className="text-xs bg-slate-100 dark:bg-white/[0.06] border border-slate-200 dark:border-white/10 text-slate-700 dark:text-white/70 rounded-lg px-2 py-1.5 outline-none focus:border-brand-500/50 cursor-pointer"
+              className="w-full sm:w-auto text-xs bg-slate-100 dark:bg-white/[0.06] border border-slate-200 dark:border-white/10 text-slate-700 dark:text-white/70 rounded-lg px-2.5 py-1.5 outline-none focus:border-brand-500/50 cursor-pointer"
             >
               {isCustomLanguage && (
                 <option value={language} className="bg-white text-slate-900 dark:bg-surface-800 dark:text-white">
@@ -342,12 +381,12 @@ export default function CodeInputPanel({ onResult, onLoading, loading, restoredR
                 }}
               />
             </div>
-            <div className="p-3 border-t border-slate-200 dark:border-white/[0.06] shrink-0 flex items-center gap-3">
+            <div className="p-2.5 sm:p-3 border-t border-slate-200 dark:border-white/[0.06] shrink-0 flex flex-wrap sm:flex-nowrap items-center gap-2 sm:gap-3">
               <input
                 value={filename}
                 onChange={(e) => setFilename(e.target.value)}
                 placeholder={`filename${getDefaultExtension(language)} (optional)`}
-                className="form-input flex-1 h-9 text-xs"
+                className="form-input flex-1 min-w-[140px] h-9 py-1.5 text-xs"
               />
               <span
                 className={`text-[11px] font-mono shrink-0 ${
@@ -360,7 +399,7 @@ export default function CodeInputPanel({ onResult, onLoading, loading, restoredR
                 id="analyze-paste-btn"
                 onClick={analyzePaste}
                 disabled={loading}
-                className="btn-primary h-9 px-5 shrink-0"
+                className="btn-primary h-9 px-5 w-full sm:w-auto shrink-0"
                 whileHover={{ scale: 1.02 }}
                 whileTap={{ scale: 0.98 }}
               >
@@ -372,22 +411,22 @@ export default function CodeInputPanel({ onResult, onLoading, loading, restoredR
 
         {/* ── UPLOAD TAB ── */}
         {tab === 'upload' && (
-          <div className="flex-1 flex flex-col items-center justify-center p-6 gap-4">
+          <div className="flex-1 flex flex-col items-center justify-center p-4 sm:p-6 gap-4 min-w-0">
             <div
               {...getRootProps()}
               id="dropzone"
-              className={`w-full max-w-lg border-2 border-dashed rounded-2xl p-10 text-center cursor-pointer transition-all duration-200 ${
+              className={`w-full max-w-lg border-2 border-dashed rounded-2xl p-6 sm:p-10 text-center cursor-pointer transition-all duration-200 min-w-0 ${
                 isDragActive
                   ? 'border-brand-500 bg-brand-500/10'
                   : 'border-slate-300 dark:border-white/15 hover:border-brand-500/50 hover:bg-slate-100/80 dark:hover:bg-white/[0.03]'
               }`}
             >
               <input {...getInputProps()} />
-              <FileUp className="w-10 h-10 text-slate-400 dark:text-white/30 mx-auto mb-3" />
+              <FileUp className="w-9 h-9 sm:w-10 sm:h-10 text-slate-400 dark:text-white/30 mx-auto mb-3" />
               {uploadFile ? (
-                <div>
-                  <div className="inline-flex items-center gap-2">
-                    <p className="text-emerald-600 dark:text-emerald-400 font-semibold">{uploadFile.name}</p>
+                <div className="min-w-0">
+                  <div className="inline-flex items-center justify-center gap-2 max-w-full flex-wrap">
+                    <p className="text-emerald-600 dark:text-emerald-400 font-semibold break-all text-sm sm:text-base">{uploadFile.name}</p>
                     <button
                       type="button"
                       aria-label="Remove selected file"
@@ -428,15 +467,15 @@ export default function CodeInputPanel({ onResult, onLoading, loading, restoredR
 
         {/* ── GITHUB TAB ── */}
         {tab === 'github' && (
-          <div className="flex-1 flex flex-col p-4 gap-3 overflow-hidden">
-            <div className="flex gap-2 shrink-0">
+          <div className="flex-1 flex flex-col p-3 sm:p-4 gap-3 overflow-hidden min-w-0">
+            <div className="flex gap-2 shrink-0 min-w-0">
               <input
                 id="github-url-input"
                 value={ghUrl}
                 onChange={handleGhUrlChange}
                 onKeyDown={(e) => e.key === 'Enter' && fetchGhFiles()}
                 placeholder="https://github.com/owner/repo"
-                className="form-input flex-1 h-10 text-sm"
+                className="form-input flex-1 min-w-0 h-10 py-2 text-xs sm:text-sm"
               />
               <button
                 id="fetch-github-btn"
@@ -563,11 +602,11 @@ export default function CodeInputPanel({ onResult, onLoading, loading, restoredR
             )}
 
             {ghSelectedFile && (
-              <div className="pt-3 border-t border-slate-200 dark:border-white/[0.06] shrink-0 flex items-center gap-3">
+              <div className="pt-3 border-t border-slate-200 dark:border-white/[0.06] shrink-0 flex flex-wrap sm:flex-nowrap items-center gap-2 sm:gap-3">
                 <div className="flex-1 min-w-0">
-                  <div className="text-slate-800 dark:text-white/80 text-xs font-mono truncate">{ghSelectedFile.path}</div>
+                  <div className="text-slate-800 dark:text-white/80 text-xs font-mono break-all sm:truncate">{ghSelectedFile.path}</div>
                   {(ghSelectedFile.branch || ghRepo?.branch) && (
-                    <div className="text-slate-500 dark:text-white/30 text-[11px] font-mono">
+                    <div className="text-slate-500 dark:text-white/30 text-[11px] font-mono truncate">
                       branch: {ghSelectedFile.branch || ghRepo.branch}
                     </div>
                   )}
@@ -577,7 +616,7 @@ export default function CodeInputPanel({ onResult, onLoading, loading, restoredR
                   type="button"
                   onClick={analyzeSelectedGhFile}
                   disabled={loading || ghLoading}
-                  className="btn-primary h-9 px-5 shrink-0"
+                  className="btn-primary h-9 px-5 w-full sm:w-auto shrink-0"
                 >
                   {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : <><Send className="w-3.5 h-3.5" /> Analyze</>}
                 </button>
