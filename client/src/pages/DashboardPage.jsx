@@ -13,6 +13,7 @@ export default function DashboardPage() {
   const [activeTab,      setActiveTab]      = useState('analyze');
   const [result,         setResult]         = useState(null);
   const [resultMeta,     setResultMeta]     = useState({});
+  const [selectedMode,   setSelectedMode]   = useState('ai');
   const [activeReviewId, setActiveReviewId] = useState(null);
   const [restoredReview, setRestoredReview] = useState(null);
   const [loading,        setLoading]        = useState(false);
@@ -21,21 +22,40 @@ export default function DashboardPage() {
 
   const handleResult = (data) => {
     setResult(data.result);
-    setResultMeta({ filename: data.filename, language: data.language });
+    setResultMeta({
+      filename: data.filename,
+      language: data.language,
+      analysisMeta: data.analysisMeta || null,
+      analysisScope: data.analysisScope || 'single',
+      files: Array.isArray(data.files) ? data.files : [],
+    });
     setActiveReviewId(data.reviewId || null);
     setActiveTab('analyze');
   };
 
   const handleLoadFromHistory = (review) => {
+    const scope = review.analysisScope === 'multi' ? 'multi' : 'single';
     setResult(review.result);
-    setResultMeta({ filename: review.filename, language: review.language });
-    setActiveReviewId(review._id || null);
-    setRestoredReview({
-      key: `${review._id || 'review'}-${Date.now()}`,
-      code: typeof review.originalCode === 'string' ? review.originalCode : '',
-      language: review.language || 'javascript',
-      filename: review.filename || '',
+    setResultMeta({
+      filename: review.filename,
+      language: review.language,
+      analysisMeta: review.analysisMeta || null,
+      analysisScope: scope,
+      files: Array.isArray(review.files) ? review.files : [],
     });
+    setActiveReviewId(review._id || null);
+    if (scope === 'multi') {
+      // Do not overwrite Paste editor with a multi-file manifest stub
+      setRestoredReview(null);
+    } else {
+      setRestoredReview({
+        key: `${review._id || 'review'}-${Date.now()}`,
+        code: typeof review.originalCode === 'string' ? review.originalCode : '',
+        language: review.language || 'javascript',
+        filename: review.filename || '',
+        mode: review.analysisMeta?.mode || null,
+      });
+    }
     setActiveTab('analyze');
   };
 
@@ -112,6 +132,8 @@ export default function DashboardPage() {
                   onLoading={setLoading}
                   loading={loading}
                   restoredReview={restoredReview}
+                  mode={selectedMode}
+                  onModeChange={setSelectedMode}
                 />
               </div>
 
@@ -123,6 +145,9 @@ export default function DashboardPage() {
                       result={result}
                       filename={resultMeta.filename}
                       language={resultMeta.language}
+                      analysisMeta={resultMeta.analysisMeta}
+                      analysisScope={resultMeta.analysisScope}
+                      files={resultMeta.files}
                     />
                   </div>
                 )}
@@ -140,9 +165,24 @@ export default function DashboardPage() {
         </div>
       </main>
 
-      {/* AI Loading overlay */}
+      {/* Analysis Loading overlay */}
       <AnimatePresence>
-        {loading && <LoadingOverlay />}
+        {loading && (
+          <LoadingOverlay
+            message={
+              selectedMode === 'static'
+                ? 'Running static analyzers...'
+                : selectedMode === 'hybrid'
+                  ? 'Running hybrid review...'
+                  : 'AI is reviewing your code...'
+            }
+            subMessage={
+              selectedMode === 'static'
+                ? 'Deterministic rule scan (no AI call)'
+                : 'This usually takes 10–30 seconds'
+            }
+          />
+        )}
       </AnimatePresence>
     </div>
   );

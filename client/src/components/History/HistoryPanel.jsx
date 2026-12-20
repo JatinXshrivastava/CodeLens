@@ -3,6 +3,12 @@ import { motion, AnimatePresence } from 'framer-motion';
 import { History, Trash2, Clock, ChevronRight, BarChart3, RefreshCw, ExternalLink, RotateCcw, Loader2, X } from 'lucide-react';
 import { historyAPI } from '../../utils/api';
 import ScoreGauge from '../ReviewPanel/ScoreGauge';
+import {
+  getAnalyzerRows,
+  getAnalyzerStatusMeta,
+  getModeMeta,
+  getReviewCompletionState,
+} from '../../utils/analysisMeta';
 import toast from 'react-hot-toast';
 
 const PAGE_SIZE = 8;
@@ -174,9 +180,49 @@ export default function HistoryPanel({ onLoadReview, onReviewDeleted }) {
                       <div className="text-slate-900 dark:text-white font-semibold text-sm break-all">{selected.filename}</div>
                       <div className="flex items-center justify-center sm:justify-start gap-2 mt-1 flex-wrap text-xs text-slate-500 dark:text-white/40">
                         <span className="badge badge-success">{selected.language}</span>
+                        {selected.analysisScope === 'multi' && (
+                          <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full border bg-sky-500/10 text-sky-700 dark:text-sky-300 border-sky-500/30">
+                            Multi-file ({Array.isArray(selected.files) ? selected.files.length : 0})
+                          </span>
+                        )}
+                        {(() => {
+                          const modeMeta = getModeMeta(selected.analysisMeta?.mode);
+                          const completion = getReviewCompletionState(selected.analysisMeta);
+                          if (!modeMeta) return null;
+                          return (
+                            <span
+                              className={`text-[10px] font-semibold px-2 py-0.5 rounded-full border ${
+                                completion.isPartial
+                                  ? 'bg-amber-500/10 text-amber-700 dark:text-amber-300 border-amber-500/30'
+                                  : 'bg-brand-500/10 text-brand-700 dark:text-brand-300 border-brand-500/30'
+                              }`}
+                            >
+                              {completion.badgeLabel || modeMeta.label}
+                            </span>
+                          );
+                        })()}
                         <span>{sourceIcon[selected.source] || '📝'} {selected.source}</span>
                         <span>{formatDate(selected.createdAt)}</span>
                       </div>
+                      {selected.analysisMeta && (() => {
+                        const rows = getAnalyzerRows(selected.analysisMeta);
+                        if (rows.length === 0) return null;
+                        return (
+                          <div className="flex items-center justify-center sm:justify-start gap-1.5 mt-1.5 flex-wrap">
+                            {rows.map((row) => {
+                              const st = getAnalyzerStatusMeta(row.status);
+                              return (
+                                <span
+                                  key={row.key}
+                                  className={`text-[10px] font-medium px-1.5 py-0.5 rounded-full border ${st.cls}`}
+                                >
+                                  {row.name}: {st.label}
+                                </span>
+                              );
+                            })}
+                          </div>
+                        );
+                      })()}
                       {selected.githubUrl && (
                         <a
                           href={selected.githubUrl}
@@ -219,7 +265,7 @@ export default function HistoryPanel({ onLoadReview, onReviewDeleted }) {
                     className="btn-primary h-8 px-4 text-xs w-full sm:w-auto"
                   >
                     <RotateCcw className="w-3.5 h-3.5" />
-                    Reopen in Analyzer
+                    {selected.analysisScope === 'multi' ? 'Open Multi-File Review' : 'Reopen in Analyzer'}
                   </button>
                 </div>
               </>

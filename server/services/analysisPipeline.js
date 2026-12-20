@@ -1,15 +1,22 @@
 const { defaultRegistry } = require('./analyzers');
 // Register static analyzers once via the shared stateless registry (guarded inside each adapter)
 require('./analyzers/eslintAnalyzer');
-const { RULE_PACK_ID: SEMGREP_RULE_PACK_ID, RULE_PACK_HASH: SEMGREP_RULE_PACK_HASH } = require('./analyzers/semgrepAnalyzer');
+const {
+  RULE_PACK_ID: SEMGREP_RULE_PACK_ID,
+  RULE_PACK_HASH: SEMGREP_RULE_PACK_HASH,
+  getDetectedVersion: getSemgrepDetectedVersion,
+} = require('./analyzers/semgrepAnalyzer');
 const {
   analyzeCodeWithMeta,
   MAX_CODE_LENGTH,
   OVERALL_DEADLINE_MS,
   ATTEMPT_TIMEOUT_MS,
 } = require('./geminiService');
+const { buildRepositoryContext } = require('./repoContextBuilder');
 
 const ANALYSIS_MODES = Object.freeze(['ai', 'static', 'hybrid']);
+const MULTI_FILE_DEADLINE_MS = 110000;
+const MULTI_FILE_CONCURRENCY = 2;
 const SEVERITY_RANK = Object.freeze({ low: 1, medium: 2, high: 3 });
 
 const BUG_CATEGORIES = new Set(['security', 'bug', 'syntax']);
@@ -118,7 +125,31 @@ function getStaticBucket(finding) {
   return 'improvements';
 }
 
+function normalizeFilePath(filePath) {
+  if (typeof filePath !== 'string') return '';
+  let normalized = filePath.trim().replace(/\\/g, '/').replace(/\/+/g, '/');
+  while (normalized.startsWith('./')) {
+    normalized = normalized.slice(2);
+  }
+  return normalized;
+}
+
+/**
+ * Determine whether two findings belong to the same file scope.
+ * - Both empty/absent -> compatible (preserves existing single-file behavior).
+ * - One scoped and one unscoped -> incompatible.
+ * - Both scoped -> must match normalized filePath exactly.
+ */
+function areFilePathsCompatible(a, b) {
+  const pathA = normalizeFilePath(a?.filePath);
+  const pathB = normalizeFilePath(b?.filePath);
+  if (!pathA && !pathB) return true;
+  if (!pathA || !pathB) return false;
+  return pathA === pathB;
+}
+
 function toPersistedStaticFinding(staticFinding, bucket) {
+  const filePath = normalizeFilePath(staticFinding.filePath);
   const base = {
     description: staticFinding.message,
     origin: staticFinding.origin || 'static',
@@ -127,6 +158,7 @@ function toPersistedStaticFinding(staticFinding, bucket) {
     category: staticFinding.category || '',
     confidence: staticFinding.confidence || 'medium',
     verified: Boolean(staticFinding.verified),
+    ...(filePath ? { filePath } : {}),
     line: staticFinding.line ?? null,
     endLine: staticFinding.endLine ?? null,
     column: staticFinding.column ?? null,
@@ -158,6 +190,7 @@ function extractQuotedIdentifier(message) {
 }
 
 function locationsOverlap(a, b) {
+  if (!areFilePathsCompatible(a, b)) return false;
   if (!Number.isInteger(a?.line) || !Number.isInteger(b?.line)) return false;
   const aStart = a.line;
   const aEnd = Number.isInteger(a.endLine) && a.endLine >= aStart ? a.endLine : aStart;
@@ -290,6 +323,7 @@ function buildCorroboratedFinding(aiFinding, staticFinding, targetBucket) {
       ? `${aiDesc} (Static${ruleLabel}: ${stMsg})`
       : aiDesc;
 
+  const filePath = normalizeFilePath(staticFinding.filePath) || normalizeFilePath(aiFinding.filePath);
   const base = {
     description,
     origin: 'both',
@@ -299,6 +333,7 @@ function buildCorroboratedFinding(aiFinding, staticFinding, targetBucket) {
     confidence: mergeConfidence(aiFinding.confidence, staticFinding.confidence),
     // `verified` strictly represents source-grounding only, never proof of semantic defect correctness.
     verified: Boolean(aiFinding.verified || staticFinding.verified),
+    ...(filePath ? { filePath } : {}),
     line: staticFinding.line ?? aiFinding.line ?? null,
     endLine: staticFinding.endLine ?? aiFinding.endLine ?? null,
     column: staticFinding.column ?? aiFinding.column ?? null,
@@ -322,6 +357,9 @@ function buildCorroboratedFinding(aiFinding, staticFinding, targetBucket) {
  */
 function deduplicateStaticFindings(staticFindings = []) {
   const sorted = [...staticFindings].sort((a, b) => {
+    const fa = normalizeFilePath(a.filePath);
+    const fb = normalizeFilePath(b.filePath);
+    if (fa !== fb) return fa.localeCompare(fb);
     const la = a.line ?? Number.MAX_SAFE_INTEGER;
     const lb = b.line ?? Number.MAX_SAFE_INTEGER;
     if (la !== lb) return la - lb;
@@ -377,7 +415,8 @@ function deduplicateStaticFindings(staticFindings = []) {
     }
 
     if (matchedIdx === -1) {
-      merged.push({ ...candidate });
+      const normalizedPath = normalizeFilePath(candidate.filePath);
+      merged.push(normalizedPath ? { ...candidate, filePath: normalizedPath } : { ...candidate });
       continue;
     }
 
@@ -398,8 +437,10 @@ function deduplicateStaticFindings(staticFindings = []) {
       ? existing.message
       : `${existing.message} (${candidate.sourceTool || 'static'}: ${candidate.message})`;
 
+    const mergedFilePath = normalizeFilePath(existing.filePath) || normalizeFilePath(candidate.filePath);
     merged[matchedIdx] = {
       ...existing,
+      ...(mergedFilePath ? { filePath: mergedFilePath } : {}),
       sourceTool: toolList.join(','),
       ruleId: combinedRuleId,
       message: combinedMessage,
@@ -440,6 +481,9 @@ function reconcileFindings(aiResult, staticFindings = []) {
   // Sort static findings deterministically before matching
   const sortedStatic = [...dedupedStatic]
     .sort((a, b) => {
+      const fa = normalizeFilePath(a.filePath);
+      const fb = normalizeFilePath(b.filePath);
+      if (fa !== fb) return fa.localeCompare(fb);
       const la = a.line ?? Number.MAX_SAFE_INTEGER;
       const lb = b.line ?? Number.MAX_SAFE_INTEGER;
       if (la !== lb) return la - lb;
@@ -500,10 +544,13 @@ function reconcileFindings(aiResult, staticFindings = []) {
     buckets[st.bucket].push(toPersistedStaticFinding(st.finding, st.bucket));
   }
 
-  // Preserve unmatched AI findings untouched
+  // Preserve unmatched AI findings untouched (normalizing filePath only when present)
   for (const ai of aiEntries) {
     if (ai.matched) continue;
-    buckets[ai.bucket].push({ ...ai.finding });
+    const normalizedPath = normalizeFilePath(ai.finding?.filePath);
+    buckets[ai.bucket].push(
+      normalizedPath ? { ...ai.finding, filePath: normalizedPath } : { ...ai.finding }
+    );
   }
 
   return {
@@ -563,6 +610,10 @@ function buildAnalyzerRunMeta(analyzer, { status, durationMs, findingCount, erro
     findingCount,
   };
   if (analyzer.name === 'semgrep') {
+    const detected = getSemgrepDetectedVersion();
+    if (detected && detected !== 'unavailable') {
+      entry.version = detected;
+    }
     entry.rulePackId = SEMGREP_RULE_PACK_ID;
     entry.rulePackHash = SEMGREP_RULE_PACK_HASH;
   }
@@ -730,6 +781,7 @@ async function runAnalysis({
   signal,
   deadlineMs = OVERALL_DEADLINE_MS,
   attemptTimeoutMs = ATTEMPT_TIMEOUT_MS,
+  relatedContext = '',
   // Injectable dependencies for deterministic testing only
   registry = defaultRegistry,
   aiRunner = analyzeCodeWithMeta,
@@ -756,6 +808,7 @@ async function runAnalysis({
       signal,
       deadlineMs,
       attemptTimeoutMs,
+      ...(relatedContext ? { relatedContext } : {}),
     });
     return {
       result,
@@ -829,6 +882,7 @@ async function runAnalysis({
       signal,
       deadlineMs,
       attemptTimeoutMs,
+      ...(relatedContext ? { relatedContext } : {}),
     }),
     runStaticAnalyzers({
       code,
@@ -1010,9 +1064,379 @@ async function runAnalysis({
   };
 }
 
+function attachFilePathToResult(result, filePath) {
+  const safePath = normalizeFilePath(filePath);
+  if (!safePath || !result) return result;
+  const tag = (items) =>
+    (Array.isArray(items) ? items : []).map((item) => ({ ...item, filePath: safePath }));
+  return {
+    ...result,
+    bugs: tag(result.bugs),
+    suggestions: tag(result.suggestions),
+    improvements: tag(result.improvements),
+  };
+}
+
+function aggregateUsageObjects(usages, geminiCalls) {
+  let promptSum = 0;
+  let completionSum = 0;
+  let totalSum = 0;
+  let anyPrompt = false;
+  let anyCompletion = false;
+  let anyTotal = false;
+  let complete = true;
+
+  for (const u of usages) {
+    const hasP = typeof u?.promptTokens === 'number' && Number.isFinite(u.promptTokens);
+    const hasC = typeof u?.completionTokens === 'number' && Number.isFinite(u.completionTokens);
+    const hasT = typeof u?.totalTokens === 'number' && Number.isFinite(u.totalTokens);
+    if (hasP) { anyPrompt = true; promptSum += u.promptTokens; }
+    else complete = false;
+    if (hasC) { anyCompletion = true; completionSum += u.completionTokens; }
+    else complete = false;
+    if (hasT) { anyTotal = true; totalSum += u.totalTokens; }
+    else complete = false;
+  }
+
+  if (usages.length < geminiCalls) {
+    complete = false;
+  }
+  if (!anyPrompt && !anyCompletion && !anyTotal) {
+    return null;
+  }
+  return {
+    promptTokens: anyPrompt ? promptSum : null,
+    completionTokens: anyCompletion ? completionSum : null,
+    totalTokens: anyTotal ? totalSum : null,
+    complete,
+  };
+}
+
+function classifySingleFileStatus(mode, analysisMeta) {
+  const analyzers = Array.isArray(analysisMeta?.analyzers) ? analysisMeta.analyzers : [];
+  const hasFailedOrUnavailable = analyzers.some((a) => a.status === 'failed' || a.status === 'unavailable');
+  const hasCompleted = analyzers.some((a) => a.status === 'completed');
+  const allSkipped = analyzers.length > 0 && analyzers.every((a) => a.status === 'skipped');
+  const aiRan = Boolean(analysisMeta?.modelUsed);
+
+  if (mode === 'static') {
+    if (allSkipped) return 'skipped';
+    if (hasCompleted && hasFailedOrUnavailable) return 'partial';
+    if (!hasCompleted) return analyzers.some((a) => a.status === 'unavailable') ? 'unavailable' : 'failed';
+    return 'completed';
+  }
+  if (mode === 'hybrid') {
+    if (!aiRan || hasFailedOrUnavailable) return 'partial';
+    return 'completed';
+  }
+  return aiRan ? 'completed' : 'failed';
+}
+
+/**
+ * Orchestrate opt-in multi-file analysis with bounded cross-file context.
+ * - Executes ESLint/Semgrep and Gemini per target file (never concatenates files ambiguously).
+ * - Preserves filePath on every finding and validates AI evidence against its own target file.
+ * - Enforces concurrency cap of 2 and 110s overall deadline; throws REQUEST_CANCELLED on abort.
+ */
+async function runMultiFileAnalysis({
+  files = [],
+  mode,
+  requestId = 'standalone-batch',
+  source = 'github',
+  signal,
+  deadlineMs = MULTI_FILE_DEADLINE_MS,
+  concurrency = MULTI_FILE_CONCURRENCY,
+  registry = defaultRegistry,
+  aiRunner = analyzeCodeWithMeta,
+} = {}) {
+  const resolvedMode = validateAnalysisMode(mode);
+  if (!Array.isArray(files) || files.length === 0) {
+    throw createPipelineError('At least one file is required for multi-file analysis.', 400, {
+      category: 'INVALID_INPUT',
+    });
+  }
+  if (signal?.aborted) {
+    throw createPipelineError('Analysis request was cancelled.', 499, { category: 'REQUEST_CANCELLED' });
+  }
+
+  const batchStart = Date.now();
+  const effectiveDeadlineMs = Math.min(
+    MULTI_FILE_DEADLINE_MS,
+    typeof deadlineMs === 'number' && deadlineMs > 0 ? deadlineMs : MULTI_FILE_DEADLINE_MS
+  );
+  const overallDeadline = batchStart + effectiveDeadlineMs;
+  const boundedConcurrency = Math.min(
+    MULTI_FILE_CONCURRENCY,
+    Math.max(1, Math.floor(Number(concurrency) || MULTI_FILE_CONCURRENCY))
+  );
+
+  // Build deterministic bounded cross-file context (pure static scanning, zero code execution)
+  const validFiles = files
+    .filter((f) => f && typeof f.path === 'string' && typeof f.code === 'string' && f.code.trim().length > 0)
+    .map((f) => ({
+      path: normalizeFilePath(f.path),
+      language: typeof f.language === 'string' && f.language.trim() ? f.language.trim().toLowerCase() : 'plaintext',
+      code: f.code,
+    }))
+    .sort((a, b) => a.path.localeCompare(b.path));
+
+  if (validFiles.length === 0) {
+    throw createPipelineError('No non-empty source files available for analysis.', 400, {
+      category: 'INVALID_INPUT',
+    });
+  }
+
+  const repoContext = buildRepositoryContext(validFiles);
+  const outcomes = new Array(validFiles.length);
+  const collectedUsages = [];
+  let totalGeminiCalls = 0;
+  let nextIdx = 0;
+
+  async function worker() {
+    while (nextIdx < validFiles.length) {
+      if (signal?.aborted) break;
+      const idx = nextIdx++;
+      const file = validFiles[idx];
+      const remainingMs = overallDeadline - Date.now();
+
+      if (remainingMs <= 0) {
+        outcomes[idx] = {
+          file,
+          status: 'failed',
+          errorCode: 'TIMEOUT',
+          error: createPipelineError('Multi-file analysis deadline exceeded.', 504, { category: 'TIMEOUT' }),
+          result: null,
+          analysisMeta: null,
+        };
+        continue;
+      }
+
+      const fileContextText = repoContext.contextsByFile[file.path]?.text || '';
+      const wrappedAiRunner = async (code, lang, fname, ctx) => {
+        totalGeminiCalls++;
+        const out = await aiRunner(code, lang, fname, ctx);
+        if (out?.tokenUsage && typeof out.tokenUsage === 'object') {
+          collectedUsages.push(out.tokenUsage);
+        }
+        return out;
+      };
+
+      try {
+        const out = await runAnalysis({
+          code: file.code,
+          filename: file.path,
+          language: file.language,
+          mode: resolvedMode,
+          requestId: `${requestId}-${idx + 1}`,
+          source,
+          signal,
+          deadlineMs: Math.min(OVERALL_DEADLINE_MS, remainingMs),
+          relatedContext: fileContextText,
+          registry,
+          aiRunner: wrappedAiRunner,
+        });
+
+        const taggedResult = attachFilePathToResult(out.result, file.path);
+        const fileStatus = classifySingleFileStatus(resolvedMode, out.analysisMeta);
+        outcomes[idx] = {
+          file,
+          status: fileStatus,
+          errorCode: fileStatus === 'skipped' ? 'UNSUPPORTED_LANGUAGE' : '',
+          error: null,
+          result: taggedResult,
+          analysisMeta: out.analysisMeta,
+        };
+      } catch (err) {
+        if (err?.category === 'REQUEST_CANCELLED' || signal?.aborted) {
+          throw createPipelineError('Analysis request was cancelled.', 499, { category: 'REQUEST_CANCELLED' });
+        }
+        outcomes[idx] = {
+          file,
+          status: 'failed',
+          errorCode: err?.category || 'ANALYSIS_ERROR',
+          error: err,
+          result: null,
+          analysisMeta: null,
+        };
+      }
+    }
+  }
+
+  const workerCount = Math.min(boundedConcurrency, validFiles.length);
+  const workerResults = await Promise.allSettled(Array.from({ length: workerCount }, () => worker()));
+
+  const cancelledWorker = workerResults.find(
+    (r) => r.status === 'rejected' && r.reason?.category === 'REQUEST_CANCELLED'
+  );
+  if (signal?.aborted || cancelledWorker) {
+    throw createPipelineError('Analysis request was cancelled.', 499, { category: 'REQUEST_CANCELLED' });
+  }
+
+  // Merge findings deterministically, aggregate analyzer metadata & scores
+  const bugs = [];
+  const suggestions = [];
+  const improvements = [];
+  const numericScores = [];
+  const fileSummaries = [];
+  const analyzerAgg = new Map();
+  let modelUsed = '';
+  let promptVersion = '';
+  let staticMsSum = 0;
+  let geminiMsSum = 0;
+  let reconcileMsSum = 0;
+  let anyStaticMs = false;
+  let anyGeminiMs = false;
+  let anyReconcileMs = false;
+  let usableCount = 0;
+  let firstError = null;
+
+  for (const outcome of outcomes) {
+    if (!outcome) continue;
+    const { file, status, errorCode, error, result, analysisMeta } = outcome;
+    if (error && !firstError) firstError = error;
+
+    fileSummaries.push({
+      path: file.path,
+      language: file.language,
+      charCount: file.code.length,
+      status,
+      errorCode: errorCode || '',
+      score: typeof result?.score === 'number' && Number.isFinite(result.score) ? result.score : null,
+    });
+
+    if (!result) continue;
+    if (status === 'completed' || status === 'partial' || status === 'skipped') {
+      usableCount++;
+    }
+
+    bugs.push(...(result.bugs || []));
+    suggestions.push(...(result.suggestions || []));
+    improvements.push(...(result.improvements || []));
+
+    if (typeof result.score === 'number' && Number.isFinite(result.score)) {
+      numericScores.push(result.score);
+    }
+
+    if (analysisMeta) {
+      if (!modelUsed && analysisMeta.modelUsed) modelUsed = analysisMeta.modelUsed;
+      if (!promptVersion && analysisMeta.promptVersion) promptVersion = analysisMeta.promptVersion;
+      if (typeof analysisMeta.timings?.staticMs === 'number') {
+        anyStaticMs = true;
+        staticMsSum += analysisMeta.timings.staticMs;
+      }
+      if (typeof analysisMeta.timings?.geminiMs === 'number') {
+        anyGeminiMs = true;
+        geminiMsSum += analysisMeta.timings.geminiMs;
+      }
+      if (typeof analysisMeta.timings?.reconcileMs === 'number') {
+        anyReconcileMs = true;
+        reconcileMsSum += analysisMeta.timings.reconcileMs;
+      }
+      for (const a of analysisMeta.analyzers || []) {
+        const key = a.name;
+        if (!analyzerAgg.has(key)) {
+          analyzerAgg.set(key, {
+            name: a.name,
+            version: a.version || '',
+            status: a.status,
+            durationMs: a.durationMs ?? 0,
+            findingCount: a.findingCount ?? 0,
+            ...(a.rulePackId ? { rulePackId: a.rulePackId } : {}),
+            ...(a.rulePackHash ? { rulePackHash: a.rulePackHash } : {}),
+            errorCode: a.errorCode || '',
+          });
+        } else {
+          const agg = analyzerAgg.get(key);
+          agg.durationMs = (agg.durationMs || 0) + (a.durationMs || 0);
+          agg.findingCount = (agg.findingCount || 0) + (a.findingCount || 0);
+          if (a.status === 'completed') agg.status = 'completed';
+          else if (agg.status !== 'completed' && a.status === 'failed') agg.status = 'failed';
+          else if (agg.status === 'skipped' && a.status === 'unavailable') agg.status = 'unavailable';
+          if (agg.version === 'unavailable' && a.version && a.version !== 'unavailable') {
+            agg.version = a.version;
+          }
+          if (!agg.errorCode && a.errorCode) agg.errorCode = a.errorCode;
+        }
+      }
+    }
+  }
+
+  if (usableCount === 0) {
+    if (firstError && firstError.statusCode) throw firstError;
+    throw createPipelineError('Multi-file analysis failed for all selected files.', 502, {
+      category: 'MULTI_FILE_FAILURE',
+    });
+  }
+
+  const sortByLoc = (arr) =>
+    arr.sort((a, b) => {
+      const fa = normalizeFilePath(a.filePath);
+      const fb = normalizeFilePath(b.filePath);
+      if (fa !== fb) return fa.localeCompare(fb);
+      const la = a.line ?? Number.MAX_SAFE_INTEGER;
+      const lb = b.line ?? Number.MAX_SAFE_INTEGER;
+      if (la !== lb) return la - lb;
+      return String(a.description || '').localeCompare(String(b.description || ''));
+    });
+
+  const avgScore =
+    numericScores.length > 0
+      ? Math.round(numericScores.reduce((acc, s) => acc + s, 0) / numericScores.length)
+      : null;
+
+  const completedFiles = fileSummaries.filter((f) => f.status === 'completed').length;
+  const partialFiles = fileSummaries.filter((f) => f.status === 'partial').length;
+  const failedFiles = fileSummaries.filter((f) => f.status === 'failed').length;
+  const skippedFiles = fileSummaries.filter((f) => f.status === 'skipped' || f.status === 'unavailable').length;
+
+  const summaryParts = [
+    `Analyzed ${validFiles.length} file${validFiles.length === 1 ? '' : 's'} (${completedFiles} completed`,
+  ];
+  if (partialFiles > 0) summaryParts.push(`, ${partialFiles} partial`);
+  if (skippedFiles > 0) summaryParts.push(`, ${skippedFiles} skipped/unavailable`);
+  if (failedFiles > 0) summaryParts.push(`, ${failedFiles} failed`);
+  summaryParts.push(').');
+  if (avgScore === null) {
+    summaryParts.push(' No AI quality score was calculated.');
+  }
+
+  return {
+    result: {
+      bugs: sortByLoc(bugs),
+      suggestions: sortByLoc(suggestions),
+      improvements: sortByLoc(improvements),
+      score: avgScore,
+      summary: summaryParts.join(''),
+    },
+    files: fileSummaries,
+    analysisMeta: {
+      mode: resolvedMode,
+      modelUsed,
+      promptVersion,
+      analyzers: [...analyzerAgg.values()],
+      timings: {
+        staticMs: anyStaticMs ? staticMsSum : null,
+        geminiMs: anyGeminiMs ? geminiMsSum : null,
+        reconcileMs: anyReconcileMs ? reconcileMsSum : null,
+        totalMs: Date.now() - batchStart,
+      },
+      contextStats: {
+        resolvedEdges: repoContext.stats.resolvedEdges,
+        truncatedFiles: repoContext.stats.truncatedFiles,
+        contextCharsTotal: repoContext.stats.contextCharsTotal,
+      },
+    },
+    tokenUsage: aggregateUsageObjects(collectedUsages, totalGeminiCalls),
+  };
+}
+
 module.exports = {
   ANALYSIS_MODES,
+  MULTI_FILE_DEADLINE_MS,
+  MULTI_FILE_CONCURRENCY,
   validateAnalysisMode,
+  normalizeFilePath,
+  areFilePathsCompatible,
   getStaticBucket,
   toPersistedStaticFinding,
   deduplicateStaticFindings,
@@ -1020,4 +1444,5 @@ module.exports = {
   buildStaticOnlyResult,
   runStaticAnalyzers,
   runAnalysis,
+  runMultiFileAnalysis,
 };

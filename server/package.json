@@ -5,7 +5,9 @@
   "main": "index.js",
   "scripts": {
     "start": "node index.js",
-    "dev": "nodemon index.js"
+    "dev": "nodemon index.js",
+    "benchmark": "node benchmark/cli.js",
+    "benchmark:import": "node benchmark/importDataset.js"
   },
   "dependencies": {
     "@google/generative-ai": "^0.24.1",

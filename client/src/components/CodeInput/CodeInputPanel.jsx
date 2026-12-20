@@ -15,6 +15,7 @@ import {
   getLanguageLabel,
   getMonacoLanguage,
 } from '../../utils/languages';
+import { ANALYSIS_MODES, normalizeAnalysisMode } from '../../utils/analysisMeta';
 import toast from 'react-hot-toast';
 
 const TABS = [
@@ -24,6 +25,7 @@ const TABS = [
 ];
 
 const DEFAULT_EDITOR_PLACEHOLDER = '// Paste your code here...\n';
+const MAX_BATCH_FILES = 8;
 
 function validateUploadFile(file) {
   const name = file?.name || '';
@@ -44,9 +46,24 @@ function validateUploadFile(file) {
   return null;
 }
 
-export default function CodeInputPanel({ onResult, onLoading, loading, restoredReview }) {
+export default function CodeInputPanel({
+  onResult,
+  onLoading,
+  loading,
+  restoredReview,
+  mode: controlledMode,
+  onModeChange,
+}) {
   const { darkMode } = useTheme();
   const [tab,      setTab]      = useState('paste');
+  const [internalMode, setInternalMode] = useState('ai');
+  const mode = normalizeAnalysisMode(controlledMode) || internalMode;
+  const setMode = useCallback((nextMode) => {
+    const valid = normalizeAnalysisMode(nextMode);
+    if (!valid) return;
+    setInternalMode(valid);
+    onModeChange?.(valid);
+  }, [onModeChange]);
   const [code,     setCode]     = useState(DEFAULT_EDITOR_PLACEHOLDER);
   const [language, setLanguage] = useState('javascript');
   const [filename, setFilename] = useState('');
@@ -56,6 +73,8 @@ export default function CodeInputPanel({ onResult, onLoading, loading, restoredR
   const [ghPath,   setGhPath]   = useState('');
   const [ghError,  setGhError]  = useState('');
   const [ghSelectedFile, setGhSelectedFile] = useState(null);
+  const [multiSelect, setMultiSelect] = useState(false);
+  const [ghSelectedFiles, setGhSelectedFiles] = useState([]);
   const [ghLoading,setGhLoading]= useState(false);
   const [uploadFile,setUploadFile]=useState(null);
   const ghRequestIdRef = useRef(0);
@@ -78,19 +97,28 @@ export default function CodeInputPanel({ onResult, onLoading, loading, restoredR
     setTab('paste');
     setUploadFile(null);
     setGhSelectedFile(null);
+    setGhSelectedFiles([]);
+    setMultiSelect(false);
     setCode(typeof restoredReview.code === 'string' ? restoredReview.code : '');
     const restoredLang = typeof restoredReview.language === 'string'
       ? restoredReview.language.trim().toLowerCase()
       : '';
     setLanguage(restoredLang || 'plaintext');
     setFilename(restoredReview.filename || '');
-  }, [restoredReview]);
+    const restoredMode = normalizeAnalysisMode(restoredReview.mode);
+    if (restoredMode) {
+      setMode(restoredMode);
+    }
+  }, [restoredReview, setMode]);
 
   // Clear inactive transient file selections when switching input methods
   const handleTabChange = (nextTab) => {
     if (nextTab === tab) return;
     if (tab === 'upload') setUploadFile(null);
-    if (tab === 'github') setGhSelectedFile(null);
+    if (tab === 'github') {
+      setGhSelectedFile(null);
+      setGhSelectedFiles([]);
+    }
     setTab(nextTab);
   };
 
@@ -103,6 +131,7 @@ export default function CodeInputPanel({ onResult, onLoading, loading, restoredR
     setGhFiles([]);
     setGhError('');
     setGhSelectedFile(null);
+    setGhSelectedFiles([]);
     setGhLoading(false);
   };
 
@@ -151,7 +180,7 @@ export default function CodeInputPanel({ onResult, onLoading, loading, restoredR
     onLoading(true);
     try {
       const { data } = await analyzeAPI.analyzeText(
-        { code, language, filename: targetFilename },
+        { code, language, filename: targetFilename, mode },
         { signal: controller.signal }
       );
       onResult(data);
@@ -181,6 +210,7 @@ export default function CodeInputPanel({ onResult, onLoading, loading, restoredR
     try {
       const fd = new FormData();
       fd.append('file', uploadFile);
+      fd.append('mode', mode);
       const { data } = await analyzeAPI.analyzeFile(fd, { signal: controller.signal });
       onResult(data);
       toast.success('File analyzed! 🎉');
@@ -271,7 +301,65 @@ export default function CodeInputPanel({ onResult, onLoading, loading, restoredR
       });
       return;
     }
+    if (multiSelect) {
+      setGhSelectedFiles((prev) => {
+        const exists = prev.some((item) => item.path === file.path);
+        if (exists) {
+          return prev.filter((item) => item.path !== file.path);
+        }
+        if (prev.length >= MAX_BATCH_FILES) {
+          toast.error(`Maximum ${MAX_BATCH_FILES} files per batch.`);
+          return prev;
+        }
+        return [...prev, file];
+      });
+      return;
+    }
     setGhSelectedFile(file);
+  };
+
+  /* ── Analyze currently selected GitHub batch (opt-in multi-file) ── */
+  const analyzeSelectedGhBatch = async () => {
+    if (submitLockRef.current || loading || ghLoading || ghSelectedFiles.length === 0) return;
+    const owner = ghRepo?.owner || ghSelectedFiles[0]?.owner;
+    const repo = ghRepo?.repo || ghSelectedFiles[0]?.repo;
+    const branch = ghRepo?.branch || ghSelectedFiles[0]?.branch || undefined;
+    if (!owner || !repo) {
+      return toast.error('Cannot analyze selected files without repository context.');
+    }
+
+    const paths = ghSelectedFiles.map((f) => f.path);
+    const controller = new AbortController();
+    analyzeAbortRef.current = controller;
+    submitLockRef.current = true;
+    onLoading(true);
+    try {
+      const { data } = await analyzeAPI.analyzeGitHubBatch(
+        { owner, repo, branch, paths, mode },
+        { signal: controller.signal }
+      );
+      onResult(data);
+      toast.success(`Analyzed ${paths.length} file${paths.length === 1 ? '' : 's'}!`);
+    } catch (err) {
+      if (err.code === 'ERR_CANCELED') return;
+      toast.error(err.response?.data?.message || 'Batch analysis failed.');
+    } finally {
+      if (analyzeAbortRef.current === controller) analyzeAbortRef.current = null;
+      submitLockRef.current = false;
+      onLoading(false);
+    }
+  };
+
+  const toggleMultiSelect = () => {
+    setMultiSelect((prev) => {
+      const next = !prev;
+      if (next) {
+        setGhSelectedFile(null);
+      } else {
+        setGhSelectedFiles([]);
+      }
+      return next;
+    });
   };
 
   /* ── Analyze currently selected GitHub file ── */
@@ -297,6 +385,7 @@ export default function CodeInputPanel({ onResult, onLoading, loading, restoredR
           path: ghSelectedFile.path,
           filename: ghSelectedFile.name,
           githubUrl: `https://github.com/${owner}/${repo}`,
+          mode,
         },
         { signal: controller.signal }
       );
@@ -314,6 +403,7 @@ export default function CodeInputPanel({ onResult, onLoading, loading, restoredR
 
   const isCustomLanguage = language && !SUPPORTED_LANGUAGES.includes(language);
   const isOverCodeLimit = code.length > MAX_CODE_LENGTH;
+  const activeModeMeta = ANALYSIS_MODES.find((m) => m.id === mode) || ANALYSIS_MODES[0];
 
   return (
     <div className="glass-card flex flex-col h-full overflow-hidden">
@@ -353,6 +443,45 @@ export default function CodeInputPanel({ onResult, onLoading, loading, restoredR
             </select>
           </div>
         )}
+      </div>
+
+      {/* Analysis mode selector */}
+      <div className="px-2.5 sm:px-3 py-2 border-b border-slate-200 dark:border-white/[0.06] bg-slate-50/70 dark:bg-white/[0.015] shrink-0 flex flex-col gap-1.5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <span className="text-[11px] font-medium uppercase tracking-wide text-slate-500 dark:text-white/40">
+            Mode
+          </span>
+          <div
+            role="radiogroup"
+            aria-label="Analysis mode"
+            className="inline-flex items-center p-0.5 rounded-lg bg-slate-200/70 dark:bg-white/[0.06] border border-slate-200 dark:border-white/[0.08] flex-wrap sm:flex-nowrap"
+          >
+            {ANALYSIS_MODES.map((m) => {
+              const selected = mode === m.id;
+              return (
+                <button
+                  key={m.id}
+                  id={`mode-${m.id}-btn`}
+                  type="button"
+                  role="radio"
+                  aria-checked={selected}
+                  title={m.description}
+                  onClick={() => setMode(m.id)}
+                  className={`px-2.5 py-1 rounded-md text-[11px] sm:text-xs font-medium transition-colors whitespace-nowrap ${
+                    selected
+                      ? 'bg-white dark:bg-brand-600/80 text-slate-900 dark:text-white shadow-sm'
+                      : 'text-slate-600 dark:text-white/55 hover:text-slate-900 dark:hover:text-white'
+                  }`}
+                >
+                  {m.label}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+        <p className="text-[11px] text-slate-500 dark:text-white/40 leading-snug">
+          {activeModeMeta.description}
+        </p>
       </div>
 
       {/* Content */}
@@ -496,7 +625,8 @@ export default function CodeInputPanel({ onResult, onLoading, loading, restoredR
             )}
 
             {ghRepo && (
-              <div className="flex items-center gap-2 text-xs text-slate-500 dark:text-white/40 flex-wrap shrink-0">
+              <div className="flex items-center justify-between gap-2 text-xs text-slate-500 dark:text-white/40 flex-wrap shrink-0">
+                <div className="flex items-center gap-2 flex-wrap min-w-0">
                 {ghPath && (
                   <button
                     type="button"
@@ -547,6 +677,39 @@ export default function CodeInputPanel({ onResult, onLoading, loading, restoredR
                     </span>
                   );
                 })}
+                </div>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <button
+                    id="github-multiselect-toggle"
+                    type="button"
+                    aria-pressed={multiSelect}
+                    onClick={toggleMultiSelect}
+                    disabled={loading || ghLoading}
+                    className={`px-2 py-1 rounded-md border text-[11px] font-medium transition-colors ${
+                      multiSelect
+                        ? 'bg-brand-500/15 border-brand-500/40 text-brand-700 dark:text-brand-300'
+                        : 'bg-slate-100 dark:bg-white/[0.05] border-slate-200 dark:border-white/10 text-slate-600 dark:text-white/60 hover:text-slate-900 dark:hover:text-white'
+                    }`}
+                  >
+                    Multi-file
+                  </button>
+                  {multiSelect && (
+                    <span className="text-[11px] font-mono text-slate-500 dark:text-white/45" aria-live="polite">
+                      {ghSelectedFiles.length}/{MAX_BATCH_FILES}
+                    </span>
+                  )}
+                  {multiSelect && ghSelectedFiles.length > 0 && (
+                    <button
+                      id="github-clear-selection-btn"
+                      type="button"
+                      onClick={() => setGhSelectedFiles([])}
+                      disabled={loading || ghLoading}
+                      className="text-[11px] text-slate-500 dark:text-white/45 hover:text-red-600 dark:hover:text-red-400 transition-colors"
+                    >
+                      Clear
+                    </button>
+                  )}
+                </div>
               </div>
             )}
 
@@ -560,11 +723,16 @@ export default function CodeInputPanel({ onResult, onLoading, loading, restoredR
             ) : ghFiles.length > 0 ? (
               <div className="flex-1 overflow-y-auto panel-scroll space-y-1">
                 {ghFiles.map((file) => {
-                  const isSelected = ghSelectedFile?.path === file.path && file.type === 'file';
+                  const isMultiChecked = multiSelect && file.type === 'file' && ghSelectedFiles.some((f) => f.path === file.path);
+                  const isSelected = multiSelect
+                    ? isMultiChecked
+                    : (ghSelectedFile?.path === file.path && file.type === 'file');
                   return (
                     <button
                       key={file.path}
                       type="button"
+                      role={multiSelect && file.type === 'file' ? 'checkbox' : undefined}
+                      aria-checked={multiSelect && file.type === 'file' ? isMultiChecked : undefined}
                       onClick={() => handleGhItemClick(file)}
                       disabled={loading || ghLoading}
                       className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm text-left transition-all border disabled:opacity-50 ${
@@ -573,6 +741,18 @@ export default function CodeInputPanel({ onResult, onLoading, loading, restoredR
                           : 'hover:bg-slate-100 dark:hover:bg-white/[0.05] border-transparent hover:border-slate-200 dark:hover:border-white/[0.08]'
                       }`}
                     >
+                      {multiSelect && file.type === 'file' && (
+                        <span
+                          aria-hidden="true"
+                          className={`w-4 h-4 rounded border flex items-center justify-center shrink-0 text-[10px] font-bold ${
+                            isMultiChecked
+                              ? 'bg-brand-600 border-brand-600 text-white'
+                              : 'border-slate-300 dark:border-white/25'
+                          }`}
+                        >
+                          {isMultiChecked ? '✓' : ''}
+                        </span>
+                      )}
                       <span className="text-lg">{file.type === 'dir' ? '📁' : '📄'}</span>
                       <div className="flex-1 min-w-0">
                         <div className="text-slate-800 dark:text-white/80 font-medium truncate">{file.name}</div>
@@ -601,7 +781,7 @@ export default function CodeInputPanel({ onResult, onLoading, loading, restoredR
               </div>
             )}
 
-            {ghSelectedFile && (
+            {!multiSelect && ghSelectedFile && (
               <div className="pt-3 border-t border-slate-200 dark:border-white/[0.06] shrink-0 flex flex-wrap sm:flex-nowrap items-center gap-2 sm:gap-3">
                 <div className="flex-1 min-w-0">
                   <div className="text-slate-800 dark:text-white/80 text-xs font-mono break-all sm:truncate">{ghSelectedFile.path}</div>
@@ -619,6 +799,35 @@ export default function CodeInputPanel({ onResult, onLoading, loading, restoredR
                   className="btn-primary h-9 px-5 w-full sm:w-auto shrink-0"
                 >
                   {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : <><Send className="w-3.5 h-3.5" /> Analyze</>}
+                </button>
+              </div>
+            )}
+
+            {multiSelect && ghSelectedFiles.length > 0 && (
+              <div className="pt-3 border-t border-slate-200 dark:border-white/[0.06] shrink-0 flex flex-wrap sm:flex-nowrap items-center gap-2 sm:gap-3">
+                <div className="flex-1 min-w-0">
+                  <div className="text-slate-800 dark:text-white/80 text-xs font-medium">
+                    {ghSelectedFiles.length} file{ghSelectedFiles.length === 1 ? '' : 's'} selected (max {MAX_BATCH_FILES})
+                  </div>
+                  <div className="text-slate-500 dark:text-white/35 text-[11px] font-mono truncate">
+                    {ghSelectedFiles.map((f) => f.name).join(', ')}
+                  </div>
+                </div>
+                <button
+                  id="analyze-github-batch-btn"
+                  type="button"
+                  onClick={analyzeSelectedGhBatch}
+                  disabled={loading || ghLoading}
+                  className="btn-primary h-9 px-5 w-full sm:w-auto shrink-0"
+                >
+                  {loading ? (
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                  ) : (
+                    <>
+                      <Send className="w-3.5 h-3.5" />
+                      Analyze {ghSelectedFiles.length} File{ghSelectedFiles.length === 1 ? '' : 's'}
+                    </>
+                  )}
                 </button>
               </div>
             )}

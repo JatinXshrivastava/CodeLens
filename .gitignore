@@ -69,10 +69,11 @@ coverage/
 .nyc_output/
 
 # ===========================================
-# Testing
+# Testing & Benchmark Run Outputs
 # ===========================================
 playwright-report/
 test-results/
+server/benchmark/results/
 
 # ===========================================
 # IDEs & Editors

@@ -2,10 +2,11 @@ const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
 const { MAX_CODE_LENGTH } = require('../services/geminiService');
-const { runAnalysis, validateAnalysisMode } = require('../services/analysisPipeline');
+const { runAnalysis, runMultiFileAnalysis, validateAnalysisMode } = require('../services/analysisPipeline');
 const {
   fetchRepoContents,
   fetchRepoFile,
+  fetchRepoFilesBatch,
   parseGitHubUrl,
   parseRawGitHubUrl,
 } = require('../services/githubService');
@@ -460,4 +461,146 @@ const analyzeGitHubFile = async (req, res) => {
   }
 };
 
-module.exports = { analyzeFromText, analyzeFromUpload, fetchGitHubFiles, analyzeGitHubFile };
+// ─── POST /api/analyze/github/batch ──────────────────────────────────────────
+const analyzeGitHubBatch = async (req, res) => {
+  const requestId = crypto.randomUUID();
+  const source = 'github';
+  const reqStart = Date.now();
+  const abortCtx = createRequestAbortContext(res);
+
+  try {
+    const valStart = Date.now();
+    const { owner, repo, branch, paths, mode } = req.body || {};
+    const analysisMode = validateAnalysisMode(mode);
+
+    if (!owner || !repo || !Array.isArray(paths) || paths.length === 0) {
+      return res.status(400).json({ message: 'Repository owner, repo, and non-empty paths array are required.' });
+    }
+
+    logPhase('info', { requestId, source, mode: analysisMode, phase: 'input_validation', durationMs: Date.now() - valStart, outcome: 'ok' });
+
+    const ghStart = Date.now();
+    const batch = await fetchRepoFilesBatch(
+      { owner, repo, branch, paths },
+      { signal: abortCtx.signal }
+    );
+    logPhase('info', { requestId, source, mode: analysisMode, phase: 'github_batch_retrieval', durationMs: Date.now() - ghStart, outcome: 'ok' });
+
+    if (abortCtx.signal.aborted) {
+      return sendErrorResponse(
+        res,
+        { category: 'REQUEST_CANCELLED', statusCode: 499 },
+        'Analysis request was cancelled.',
+        { requestId, source, durationMs: Date.now() - reqStart }
+      );
+    }
+
+    const okFiles = batch.files.filter((f) => f.status === 'ok' && typeof f.code === 'string' && f.code.trim().length > 0);
+    const nonOkSummaries = batch.files
+      .filter((f) => !(f.status === 'ok' && typeof f.code === 'string' && f.code.trim().length > 0))
+      .map((f) => ({
+        path: f.path,
+        language: f.language || 'plaintext',
+        charCount: f.charCount || 0,
+        status: f.status === 'skipped' ? 'skipped' : 'failed',
+        errorCode: f.errorCode || 'FETCH_ERROR',
+        score: null,
+      }));
+
+    if (okFiles.length === 0) {
+      return res.status(400).json({ message: 'No readable source files could be retrieved for batch analysis.' });
+    }
+
+    const multiOut = await runMultiFileAnalysis({
+      files: okFiles,
+      mode: analysisMode,
+      requestId,
+      source,
+      signal: abortCtx.signal,
+    });
+
+    if (abortCtx.signal.aborted) {
+      return sendErrorResponse(
+        res,
+        { category: 'REQUEST_CANCELLED', statusCode: 499 },
+        'Analysis request was cancelled.',
+        { requestId, source, durationMs: Date.now() - reqStart }
+      );
+    }
+
+    const allFileSummaries = [...multiOut.files, ...nonOkSummaries].sort((a, b) => a.path.localeCompare(b.path));
+    const persistedMeta = {
+      ...multiOut.analysisMeta,
+      timings: {
+        ...multiOut.analysisMeta.timings,
+        totalMs: Date.now() - reqStart,
+      },
+    };
+    const safeGithubUrl = `https://github.com/${batch.owner}/${batch.repo}`;
+    const summaryLabel = `${batch.owner}/${batch.repo} (${allFileSummaries.length} files)`;
+    const manifestCode = allFileSummaries.map((f) => `// ${f.path} [${f.status}]`).join('\n');
+
+    const dbStart = Date.now();
+    let review;
+    try {
+      review = await Review.create({
+        userId: req.user._id,
+        filename: summaryLabel,
+        language: okFiles[0].language || 'javascript',
+        originalCode: manifestCode,
+        result: multiOut.result,
+        analysisMeta: persistedMeta,
+        analysisScope: 'multi',
+        files: allFileSummaries,
+        source,
+        githubUrl: safeGithubUrl,
+      });
+    } catch {
+      logPhase('error', {
+        requestId,
+        source,
+        mode: analysisMode,
+        phase: 'database_persistence',
+        durationMs: Date.now() - dbStart,
+        category: 'DATABASE_ERROR',
+        outcome: 'error',
+      });
+      const wrapped = new Error('Failed to save review. Please try again.');
+      wrapped.statusCode = 500;
+      wrapped.category = 'DATABASE_ERROR';
+      throw wrapped;
+    }
+
+    logPhase('info', { requestId, source, mode: analysisMode, phase: 'database_persistence', durationMs: Date.now() - dbStart, outcome: 'ok' });
+    logPhase('info', { requestId, source, mode: analysisMode, phase: 'total_request', durationMs: Date.now() - reqStart, outcome: 'ok' });
+
+    res.json({
+      reviewId: review._id,
+      owner: batch.owner,
+      repo: batch.repo,
+      branch: batch.branch || null,
+      filename: review.filename,
+      analysisScope: 'multi',
+      files: allFileSummaries,
+      result: multiOut.result,
+      analysisMeta: persistedMeta,
+      createdAt: review.createdAt,
+    });
+  } catch (err) {
+    sendErrorResponse(res, err, 'GitHub batch analysis failed.', {
+      requestId,
+      source,
+      durationMs: Date.now() - reqStart,
+    });
+  } finally {
+    abortCtx.cleanup();
+  }
+};
+
+module.exports = {
+  analyzeFromText,
+  analyzeFromUpload,
+  fetchGitHubFiles,
+  analyzeGitHubFile,
+  analyzeGitHubBatch,
+};

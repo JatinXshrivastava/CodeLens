@@ -1,0 +1,185 @@
+{
+  "schemaVersion": "1.0.0",
+  "datasetId": "codelens-seed-curated",
+  "version": "1.0.0",
+  "description": "Small, manually authored seed dataset for verifying the CodeLens benchmark framework and pilot runs. Not an external research benchmark.",
+  "source": "Original synthetic samples authored for CodeLens Task 3.8",
+  "license": "Project-internal (MIT-compatible original seed samples)",
+  "notes": "Includes vulnerable samples and clean controls across JS, TS, Python, Java, and C. Intended for framework validation and pilot calibration prior to running a full external benchmark.",
+  "samples": [
+    {
+      "id": "js-eval-001",
+      "language": "javascript",
+      "filename": "calc.js",
+      "label": "vulnerable",
+      "source": "CodeLens original seed sample",
+      "license": "Project-internal",
+      "reviewStatus": "reviewed",
+      "code": "export function compute(expr) {\n  return eval(expr);\n}\n",
+      "expectedFindings": [
+        {
+          "id": "js-eval-001-f1",
+          "category": "security",
+          "severity": "high",
+          "cwe": "CWE-95",
+          "line": 2,
+          "endLine": 2,
+          "description": "Unsafe eval() can execute arbitrary JavaScript when given untrusted input."
+        }
+      ],
+      "notes": "Direct code injection primitive."
+    },
+    {
+      "id": "js-clean-001",
+      "language": "javascript",
+      "filename": "math.js",
+      "label": "clean",
+      "source": "CodeLens original seed sample",
+      "license": "Project-internal",
+      "reviewStatus": "reviewed",
+      "code": "export function add(a, b) {\n  return a + b;\n}\n",
+      "expectedFindings": [],
+      "notes": "Clean control function."
+    },
+    {
+      "id": "ts-xss-001",
+      "language": "typescript",
+      "filename": "render.ts",
+      "label": "vulnerable",
+      "source": "CodeLens original seed sample",
+      "license": "Project-internal",
+      "reviewStatus": "reviewed",
+      "code": "export function renderBio(el: HTMLElement, bio: string): void {\n  el.innerHTML = bio;\n}\n",
+      "expectedFindings": [
+        {
+          "id": "ts-xss-001-f1",
+          "category": "security",
+          "severity": "medium",
+          "cwe": "CWE-79",
+          "line": 2,
+          "endLine": 2,
+          "description": "Assigning untrusted input to innerHTML can introduce cross-site scripting (XSS)."
+        }
+      ],
+      "notes": "Covered by Semgrep rulePack when Semgrep is enabled; tests AI/hybrid complementarity when Semgrep is unavailable."
+    },
+    {
+      "id": "py-eval-001",
+      "language": "python",
+      "filename": "eval_demo.py",
+      "label": "vulnerable",
+      "source": "CodeLens original seed sample",
+      "license": "Project-internal",
+      "reviewStatus": "reviewed",
+      "code": "def evaluate_expression(user_input):\n    return eval(user_input)\n",
+      "expectedFindings": [
+        {
+          "id": "py-eval-001-f1",
+          "category": "security",
+          "severity": "high",
+          "cwe": "CWE-95",
+          "line": 2,
+          "endLine": 2,
+          "description": "Use of eval() on untrusted input enables arbitrary code execution."
+        }
+      ],
+      "notes": "Single-file Python security sample."
+    },
+    {
+      "id": "py-clean-001",
+      "language": "python",
+      "filename": "safe_parse.py",
+      "label": "clean",
+      "source": "CodeLens original seed sample",
+      "license": "Project-internal",
+      "reviewStatus": "reviewed",
+      "code": "import ast\n\n\ndef parse_literal(raw):\n    return ast.literal_eval(raw)\n",
+      "expectedFindings": [],
+      "notes": "Clean Python control using ast.literal_eval."
+    },
+    {
+      "id": "java-md5-001",
+      "language": "java",
+      "filename": "Hasher.java",
+      "label": "vulnerable",
+      "source": "CodeLens original seed sample",
+      "license": "Project-internal",
+      "reviewStatus": "reviewed",
+      "code": "import java.security.MessageDigest;\n\nclass Hasher {\n  MessageDigest createDigest() throws Exception {\n    return MessageDigest.getInstance(\"MD5\");\n  }\n}\n",
+      "expectedFindings": [
+        {
+          "id": "java-md5-001-f1",
+          "category": "security",
+          "severity": "medium",
+          "cwe": "CWE-327",
+          "line": 5,
+          "endLine": 5,
+          "description": "MD5 is a weak cryptographic hash algorithm; use SHA-256 or stronger."
+        }
+      ],
+      "notes": "Single-file Java weak-crypto sample."
+    },
+    {
+      "id": "c-gets-001",
+      "language": "c",
+      "filename": "read_name.c",
+      "label": "vulnerable",
+      "source": "CodeLens original seed sample",
+      "license": "Project-internal",
+      "reviewStatus": "reviewed",
+      "code": "#include <stdio.h>\n\nvoid read_name(char *buf) {\n  gets(buf);\n}\n",
+      "expectedFindings": [
+        {
+          "id": "c-gets-001-f1",
+          "category": "security",
+          "severity": "high",
+          "cwe": "CWE-120",
+          "line": 4,
+          "endLine": 4,
+          "description": "gets() performs no bounds checking and can cause a buffer overflow."
+        }
+      ],
+      "notes": "Classic CWE-120 buffer overflow primitive."
+    },
+    {
+      "id": "js-multi-001",
+      "language": "javascript",
+      "filename": "multi.js",
+      "label": "vulnerable",
+      "source": "CodeLens original seed sample",
+      "license": "Project-internal",
+      "reviewStatus": "reviewed",
+      "code": "export function process(a, b) {\n  if (a == b) {\n    return eval(a);\n  }\n  return 0;\n  console.log('unreachable');\n}\n",
+      "expectedFindings": [
+        {
+          "id": "js-multi-001-f1",
+          "category": "bug",
+          "severity": "low",
+          "cwe": null,
+          "line": 2,
+          "endLine": 2,
+          "description": "Use strict equality (===) instead of loose equality (==)."
+        },
+        {
+          "id": "js-multi-001-f2",
+          "category": "security",
+          "severity": "high",
+          "cwe": "CWE-95",
+          "line": 3,
+          "endLine": 3,
+          "description": "Unsafe eval() enables arbitrary code execution."
+        },
+        {
+          "id": "js-multi-001-f3",
+          "category": "bug",
+          "severity": "medium",
+          "cwe": "CWE-561",
+          "line": 6,
+          "endLine": 6,
+          "description": "Unreachable code after return statement."
+        }
+      ],
+      "notes": "Multiple expected findings in one file across categories and severities."
+    }
+  ]
+}

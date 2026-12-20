@@ -11,6 +11,7 @@ const {
   analyzeFromUpload,
   fetchGitHubFiles,
   analyzeGitHubFile,
+  analyzeGitHubBatch,
 } = require('../controllers/analyzeController');
 
 const SAFE_EXT_RE = /^\.[a-z0-9]{1,10}$/;
@@ -85,5 +86,6 @@ router.post('/', authMiddleware, analyzeFromText);
 router.post('/upload', authMiddleware, handleSingleUpload, analyzeFromUpload);
 router.post('/github', authMiddleware, fetchGitHubFiles);
 router.post('/github/file', authMiddleware, analyzeGitHubFile);
+router.post('/github/batch', authMiddleware, analyzeGitHubBatch);
 
 module.exports = router;

@@ -3,10 +3,13 @@ const mongoose = require('mongoose');
 const FINDING_ORIGINS = ['ai', 'static', 'both'];
 const FINDING_CONFIDENCES = ['low', 'medium', 'high'];
 const ANALYSIS_MODES = ['ai', 'static', 'hybrid'];
+const ANALYSIS_SCOPES = ['single', 'multi'];
 const ANALYZER_STATUSES = ['completed', 'unavailable', 'skipped', 'failed'];
+const REVIEW_FILE_STATUSES = ['completed', 'partial', 'skipped', 'unavailable', 'failed'];
 
 // Shared nullable source-location fields matching canonical analyzer finding contract.
 const findingLocationFields = {
+  filePath: { type: String, default: '' },
   line: { type: Number, default: null },
   endLine: { type: Number, default: null },
   column: { type: Number, default: null },
@@ -88,6 +91,15 @@ const analysisTimingsSchema = new mongoose.Schema(
   { _id: false }
 );
 
+const contextStatsSchema = new mongoose.Schema(
+  {
+    resolvedEdges: { type: Number, min: 0, default: 0 },
+    truncatedFiles: { type: Number, min: 0, default: 0 },
+    contextCharsTotal: { type: Number, min: 0, default: 0 },
+  },
+  { _id: false }
+);
+
 const analysisMetaSchema = new mongoose.Schema(
   {
     mode: { type: String, enum: ANALYSIS_MODES, default: 'ai' },
@@ -95,6 +107,19 @@ const analysisMetaSchema = new mongoose.Schema(
     promptVersion: { type: String, default: '' },
     analyzers: { type: [analyzerRunSchema], default: [] },
     timings: { type: analysisTimingsSchema, default: () => ({}) },
+    contextStats: { type: contextStatsSchema, default: undefined },
+  },
+  { _id: false }
+);
+
+const reviewFileSummarySchema = new mongoose.Schema(
+  {
+    path: { type: String, required: true },
+    language: { type: String, default: 'plaintext' },
+    charCount: { type: Number, min: 0, default: 0 },
+    status: { type: String, enum: REVIEW_FILE_STATUSES, default: 'completed' },
+    errorCode: { type: String, default: '' },
+    score: { type: Number, min: 0, max: 100, default: null },
   },
   { _id: false }
 );
@@ -112,6 +137,8 @@ const reviewSchema = new mongoose.Schema(
     originalCode: { type: String, required: true },
     result: reviewResultSchema,
     analysisMeta: { type: analysisMetaSchema, default: undefined },
+    analysisScope: { type: String, enum: ANALYSIS_SCOPES, default: 'single' },
+    files: { type: [reviewFileSummarySchema], default: [] },
     source: {
       type: String,
       enum: ['paste', 'upload', 'github'],

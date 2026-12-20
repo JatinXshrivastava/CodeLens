@@ -2,7 +2,8 @@ import axios from 'axios';
 
 const DEFAULT_TIMEOUT_MS = 15000;   // 15s for auth, history, and stats
 const GITHUB_LIST_TIMEOUT_MS = 20000; // 20s for GitHub listing (backend timeout 15s)
-const ANALYZE_TIMEOUT_MS = 85000;   // 85s for AI analysis (backend deadline 55s + up to 15s GitHub fetch)
+const ANALYZE_TIMEOUT_MS = 85000;       // 85s for AI analysis (backend deadline 55s + up to 15s GitHub fetch)
+const BATCH_ANALYZE_TIMEOUT_MS = 125000; // 125s for multi-file batch (backend deadline 110s + fetch buffer)
 
 const api = axios.create({
   baseURL: '/api',
@@ -51,6 +52,7 @@ export const analyzeAPI = {
   analyzeFile:      (formData, config = {}) => api.post('/analyze/upload', formData, { timeout: ANALYZE_TIMEOUT_MS, ...config, headers: { 'Content-Type': 'multipart/form-data', ...(config.headers || {}) } }),
   fetchGitHubFiles: (data, config = {})     => api.post('/analyze/github', data, { timeout: GITHUB_LIST_TIMEOUT_MS, ...config }),
   analyzeGitHubFile:(data, config = {})     => api.post('/analyze/github/file', data, { timeout: ANALYZE_TIMEOUT_MS, ...config }),
+  analyzeGitHubBatch:(data, config = {})    => api.post('/analyze/github/batch', data, { timeout: BATCH_ANALYZE_TIMEOUT_MS, ...config }),
 };
 
 export const historyAPI = {

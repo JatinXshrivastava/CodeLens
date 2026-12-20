@@ -5,6 +5,9 @@ const GITHUB_API = 'https://api.github.com';
 const GITHUB_API_HOST = 'api.github.com';
 const MAX_GITHUB_FILE_BYTES = 2 * 1024 * 1024; // 2 MB
 const GITHUB_TIMEOUT_MS = 15000;
+const MAX_FILES_PER_BATCH = 8;
+const MAX_TOTAL_BATCH_CHARS = 90000;
+const MAX_BATCH_CONCURRENCY = 2;
 
 const REPO_SEGMENT_RE = /^[a-zA-Z0-9._-]+$/;
 const INVALID_BRANCH_RE = /[\s\x00-\x1f\x7f~^:?*[\\]/;
@@ -429,10 +432,181 @@ async function fetchRepoFile({ owner, repo, path: filePath, branch }) {
   return buffer.toString('utf-8');
 }
 
+/**
+ * Fetch up to 8 selected repository files in a bounded batch.
+ * - Validates owner, repo, branch, and every path upfront (rejects traversal/invalid paths with 400).
+ * - Deduplicates paths while preserving order.
+ * - Fetches with concurrency cap of 2 while preserving per-file errors (partial success).
+ * - Enforces a deterministic 90,000-character total batch limit.
+ */
+async function fetchRepoFilesBatch({ owner, repo, branch, paths }, options = {}) {
+  const safeOwner = validateRepoSegment(owner, 'owner');
+  const safeRepo = validateRepoSegment(repo, 'repository name');
+  const safeBranch = validateBranch(branch);
+
+  if (!Array.isArray(paths) || paths.length === 0) {
+    throw createHttpError('At least one repository file path is required.', 400);
+  }
+
+  // Validate and deduplicate every path upfront so traversal attempts fail fast
+  const uniquePaths = [];
+  const seen = new Set();
+  for (const rawPath of paths) {
+    const safePath = validateGitHubPath(rawPath, { required: true });
+    if (!seen.has(safePath)) {
+      seen.add(safePath);
+      uniquePaths.push(safePath);
+    }
+  }
+
+  if (uniquePaths.length > MAX_FILES_PER_BATCH) {
+    throw createHttpError(
+      `Too many files selected (${uniquePaths.length}). Maximum ${MAX_FILES_PER_BATCH} files per batch.`,
+      400
+    );
+  }
+
+  const maxTotalChars =
+    typeof options.maxTotalChars === 'number' && options.maxTotalChars > 0
+      ? Math.min(options.maxTotalChars, MAX_TOTAL_BATCH_CHARS)
+      : MAX_TOTAL_BATCH_CHARS;
+  const concurrency = Math.min(
+    MAX_BATCH_CONCURRENCY,
+    Math.max(1, Math.floor(Number(options.concurrency) || MAX_BATCH_CONCURRENCY))
+  );
+  const fetcher = typeof options.fetcher === 'function' ? options.fetcher : fetchRepoFile;
+  const signal = options.signal;
+
+  // Fetch concurrently with hard cap of 2; preserve individual failures
+  const rawResults = new Array(uniquePaths.length);
+  let nextIdx = 0;
+
+  async function worker() {
+    while (nextIdx < uniquePaths.length) {
+      if (signal?.aborted) break;
+      const idx = nextIdx++;
+      const filePath = uniquePaths[idx];
+      const language = detectLanguage(filePath);
+      try {
+        const code = await fetcher({
+          owner: safeOwner,
+          repo: safeRepo,
+          branch: safeBranch,
+          path: filePath,
+        });
+        if (typeof code !== 'string') {
+          rawResults[idx] = {
+            path: filePath,
+            language,
+            status: 'failed',
+            errorCode: 'INVALID_CONTENT',
+            message: 'File content was unavailable or invalid.',
+            code: null,
+            charCount: 0,
+          };
+        } else {
+          rawResults[idx] = {
+            path: filePath,
+            language,
+            status: 'ok',
+            errorCode: '',
+            message: '',
+            code,
+            charCount: code.length,
+          };
+        }
+      } catch (err) {
+        rawResults[idx] = {
+          path: filePath,
+          language,
+          status: 'failed',
+          errorCode: err?.statusCode === 429 ? 'RATE_LIMIT' : (err?.statusCode === 404 ? 'NOT_FOUND' : 'FETCH_ERROR'),
+          message: err?.message || 'Failed to fetch file from GitHub.',
+          code: null,
+          charCount: 0,
+        };
+      }
+    }
+  }
+
+  const workerCount = Math.min(concurrency, uniquePaths.length);
+  await Promise.all(Array.from({ length: workerCount }, () => worker()));
+
+  if (signal?.aborted) {
+    const err = createHttpError('Batch file retrieval was cancelled.', 499);
+    err.category = 'REQUEST_CANCELLED';
+    throw err;
+  }
+
+  // Apply total character budget deterministically in requested path order
+  let totalChars = 0;
+  let fetched = 0;
+  let failed = 0;
+  let skipped = 0;
+  const files = [];
+
+  for (let i = 0; i < uniquePaths.length; i++) {
+    const entry = rawResults[i];
+    if (!entry || entry.status === 'failed') {
+      failed++;
+      files.push(
+        entry || {
+          path: uniquePaths[i],
+          language: detectLanguage(uniquePaths[i]),
+          status: 'failed',
+          errorCode: 'FETCH_ERROR',
+          message: 'File was not retrieved.',
+          code: null,
+          charCount: 0,
+        }
+      );
+      continue;
+    }
+
+    if (totalChars + entry.charCount > maxTotalChars) {
+      skipped++;
+      files.push({
+        path: entry.path,
+        language: entry.language,
+        status: 'skipped',
+        errorCode: 'BATCH_CHAR_LIMIT',
+        message: `Skipped: total batch size limit (${maxTotalChars.toLocaleString()} characters) exceeded.`,
+        code: null,
+        charCount: 0,
+      });
+      continue;
+    }
+
+    totalChars += entry.charCount;
+    fetched++;
+    files.push(entry);
+  }
+
+  return {
+    owner: safeOwner,
+    repo: safeRepo,
+    branch: safeBranch || null,
+    files,
+    stats: {
+      requested: uniquePaths.length,
+      fetched,
+      failed,
+      skipped,
+      totalChars,
+      maxFiles: MAX_FILES_PER_BATCH,
+      maxTotalChars,
+    },
+  };
+}
+
 module.exports = {
   CODE_EXTENSIONS,
+  MAX_FILES_PER_BATCH,
+  MAX_TOTAL_BATCH_CHARS,
+  MAX_BATCH_CONCURRENCY,
   fetchRepoContents,
   fetchRepoFile,
+  fetchRepoFilesBatch,
   detectLanguage,
   parseGitHubUrl,
   parseRawGitHubUrl,

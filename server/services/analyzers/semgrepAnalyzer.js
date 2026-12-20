@@ -10,7 +10,7 @@ const RULE_PACK_ID = 'codelens-curated-v1';
 const RULE_PACK_PATH = path.join(__dirname, 'rules', 'semgrep-codelens.yml');
 
 const DEFAULT_TIMEOUT_MS = 15000;
-const VERSION_TIMEOUT_MS = 4000;
+const VERSION_TIMEOUT_MS = 12000; // Allow WSL2 cold-start during explicit version probe
 const MAX_STDOUT_BYTES = 2 * 1024 * 1024; // 2 MB
 const MAX_STDERR_BYTES = 256 * 1024;      // 256 KB
 const MAX_TARGET_BYTES = 1024 * 1024;     // 1 MB
@@ -408,23 +408,46 @@ function parseSemgrepOutput(stdout, originalCode) {
   return findings;
 }
 
+let cachedVersionKey = null;
+let cachedDetectedVersion = null;
+
+/**
+ * Return the last truthfully probed Semgrep version for the currently resolved
+ * executable, or 'unavailable' if never probed or unavailable.
+ */
+function getDetectedVersion(options = {}) {
+  const { command, prefixArgs } = resolveExecutable(options);
+  const key = `${command}::${prefixArgs.join(' ')}`;
+  return cachedVersionKey === key && cachedDetectedVersion ? cachedDetectedVersion : 'unavailable';
+}
+
 /**
  * Probe Semgrep version safely without shell execution. Returns 'unavailable' when missing.
  */
 async function probeSemgrepVersion(options = {}) {
   const { command, prefixArgs } = resolveExecutable(options);
+  const key = `${command}::${prefixArgs.join(' ')}`;
   try {
     const res = await spawnBounded(command, [...prefixArgs, '--version'], {
       cwd: os.tmpdir(),
-      timeoutMs: VERSION_TIMEOUT_MS,
+      timeoutMs: options.timeoutMs || VERSION_TIMEOUT_MS,
       signal: options.signal,
       maxStdoutBytes: 8192,
       maxStderrBytes: 8192,
     });
-    if (res.exitCode !== 0) return 'unavailable';
+    if (res.exitCode !== 0) {
+      cachedVersionKey = key;
+      cachedDetectedVersion = 'unavailable';
+      return 'unavailable';
+    }
     const ver = res.stdout.trim().split(/\r?\n/)[0]?.trim() || '';
-    return ver && ver.length <= 64 ? ver : 'unavailable';
+    const resolved = ver && ver.length <= 64 ? ver : 'unavailable';
+    cachedVersionKey = key;
+    cachedDetectedVersion = resolved;
+    return resolved;
   } catch {
+    cachedVersionKey = key;
+    cachedDetectedVersion = 'unavailable';
     return 'unavailable';
   }
 }
@@ -579,5 +602,6 @@ module.exports = {
   buildSafeEnv,
   parseSemgrepOutput,
   probeSemgrepVersion,
+  getDetectedVersion,
   resolveExecutable,
 };
