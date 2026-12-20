@@ -1,5 +1,6 @@
 import { useMemo } from 'react';
 import { motion } from 'framer-motion';
+import { useTheme } from '../../context/ThemeContext';
 
 const getScoreConfig = (score) => {
   if (score >= 80) return { color: '#10b981', glow: 'rgba(16,185,129,0.4)', label: 'Excellent', bg: 'rgba(16,185,129,0.12)' };
@@ -9,6 +10,7 @@ const getScoreConfig = (score) => {
 };
 
 export default function ScoreGauge({ score = 0, size = 160, shouldAnimate = true }) {
+  const { darkMode } = useTheme();
   const cfg = useMemo(() => getScoreConfig(score), [score]);
 
   const radius      = (size / 2) - 14;
@@ -25,7 +27,7 @@ export default function ScoreGauge({ score = 0, size = 160, shouldAnimate = true
           <circle
             cx={size / 2} cy={size / 2} r={radius}
             fill="none"
-            stroke="rgba(255,255,255,0.06)"
+            stroke={darkMode ? 'rgba(255,255,255,0.06)' : 'rgba(15,23,42,0.1)'}
             strokeWidth={10}
             strokeLinecap="round"
             strokeDasharray={`${arcLength} ${circumference}`}
@@ -59,7 +61,7 @@ export default function ScoreGauge({ score = 0, size = 160, shouldAnimate = true
           >
             {score}
           </motion.span>
-          <span className="text-white/40 text-xs font-medium mt-0.5">/ 100</span>
+          <span className="text-slate-500 dark:text-white/40 text-xs font-medium mt-0.5">/ 100</span>
         </div>
       </div>
 

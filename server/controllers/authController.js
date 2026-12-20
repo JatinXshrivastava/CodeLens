@@ -1,6 +1,8 @@
 const jwt = require('jsonwebtoken');
 const User = require('../models/User');
 
+const EMAIL_RE = /^\S+@\S+\.\S+$/;
+
 const generateToken = (userId) =>
   jwt.sign({ userId }, process.env.JWT_SECRET, { expiresIn: '7d' });
 
@@ -9,19 +11,32 @@ const register = async (req, res) => {
   try {
     const { name, email, password } = req.body;
 
-    if (!name?.trim() || !email?.trim() || !password) {
+    if (typeof name !== 'string' || typeof email !== 'string' || typeof password !== 'string') {
       return res.status(400).json({ message: 'All fields are required.' });
+    }
+
+    const trimmedName = name.trim();
+    const normalizedEmail = email.trim().toLowerCase();
+
+    if (!trimmedName || !normalizedEmail || !password) {
+      return res.status(400).json({ message: 'All fields are required.' });
+    }
+    if (trimmedName.length < 2 || trimmedName.length > 50) {
+      return res.status(400).json({ message: 'Name must be between 2 and 50 characters.' });
+    }
+    if (!EMAIL_RE.test(normalizedEmail)) {
+      return res.status(400).json({ message: 'Please provide a valid email address.' });
     }
     if (password.length < 6) {
       return res.status(400).json({ message: 'Password must be at least 6 characters.' });
     }
 
-    const exists = await User.findOne({ email: email.toLowerCase() });
+    const exists = await User.findOne({ email: normalizedEmail });
     if (exists) {
       return res.status(409).json({ message: 'This email is already registered.' });
     }
 
-    const user = await User.create({ name: name.trim(), email: email.toLowerCase(), password });
+    const user = await User.create({ name: trimmedName, email: normalizedEmail, password });
     const token = generateToken(user._id);
 
     res.status(201).json({
@@ -30,7 +45,14 @@ const register = async (req, res) => {
       user: { id: user._id, name: user.name, email: user.email },
     });
   } catch (err) {
-    console.error('Register error:', err);
+    if (err.code === 11000) {
+      return res.status(409).json({ message: 'This email is already registered.' });
+    }
+    if (err.name === 'ValidationError') {
+      const firstMsg = Object.values(err.errors || {})[0]?.message;
+      return res.status(400).json({ message: firstMsg || 'Invalid registration data.' });
+    }
+    console.error('Register error:', err?.name || 'Error');
     res.status(500).json({ message: 'Registration failed. Please try again.' });
   }
 };
@@ -40,11 +62,20 @@ const login = async (req, res) => {
   try {
     const { email, password } = req.body;
 
-    if (!email?.trim() || !password) {
+    if (typeof email !== 'string' || typeof password !== 'string') {
       return res.status(400).json({ message: 'Email and password are required.' });
     }
 
-    const user = await User.findOne({ email: email.toLowerCase() });
+    const normalizedEmail = email.trim().toLowerCase();
+
+    if (!normalizedEmail || !password) {
+      return res.status(400).json({ message: 'Email and password are required.' });
+    }
+    if (!EMAIL_RE.test(normalizedEmail)) {
+      return res.status(400).json({ message: 'Please provide a valid email address.' });
+    }
+
+    const user = await User.findOne({ email: normalizedEmail });
     if (!user || !(await user.comparePassword(password))) {
       return res.status(401).json({ message: 'Invalid email or password.' });
     }
@@ -56,7 +87,7 @@ const login = async (req, res) => {
       user: { id: user._id, name: user.name, email: user.email },
     });
   } catch (err) {
-    console.error('Login error:', err);
+    console.error('Login error:', err?.name || 'Error');
     res.status(500).json({ message: 'Login failed. Please try again.' });
   }
 };

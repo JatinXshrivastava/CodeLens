@@ -1,14 +1,17 @@
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import { Toaster } from 'react-hot-toast';
 import { AuthProvider } from './context/AuthContext';
+import { ThemeProvider, useTheme } from './context/ThemeContext';
 import ProtectedRoute from './components/common/ProtectedRoute';
 import LoginPage from './pages/LoginPage';
 import RegisterPage from './pages/RegisterPage';
 import DashboardPage from './pages/DashboardPage';
 
-export default function App() {
+function AppContent() {
+  const { darkMode } = useTheme();
+
   return (
-    <AuthProvider>
+    <>
       <BrowserRouter>
         <Routes>
           <Route path="/login"    element={<LoginPage />} />
@@ -28,19 +31,40 @@ export default function App() {
       <Toaster
         position="top-right"
         toastOptions={{
-          style: {
-            background: 'rgba(13, 13, 26, 0.95)',
-            color: '#fff',
-            border: '1px solid rgba(124, 58, 237, 0.3)',
-            borderRadius: '12px',
-            backdropFilter: 'blur(12px)',
-            fontFamily: 'Inter, sans-serif',
-            fontSize: '14px',
-          },
+          style: darkMode
+            ? {
+                background: 'rgba(13, 13, 26, 0.95)',
+                color: '#fff',
+                border: '1px solid rgba(124, 58, 237, 0.3)',
+                borderRadius: '12px',
+                backdropFilter: 'blur(12px)',
+                fontFamily: 'Inter, sans-serif',
+                fontSize: '14px',
+              }
+            : {
+                background: 'rgba(255, 255, 255, 0.96)',
+                color: '#0f172a',
+                border: '1px solid rgba(124, 58, 237, 0.22)',
+                borderRadius: '12px',
+                backdropFilter: 'blur(12px)',
+                boxShadow: '0 8px 24px rgba(15, 23, 42, 0.08)',
+                fontFamily: 'Inter, sans-serif',
+                fontSize: '14px',
+              },
           success: { iconTheme: { primary: '#10b981', secondary: '#fff' } },
           error:   { iconTheme: { primary: '#ef4444', secondary: '#fff' } },
         }}
       />
-    </AuthProvider>
+    </>
+  );
+}
+
+export default function App() {
+  return (
+    <ThemeProvider>
+      <AuthProvider>
+        <AppContent />
+      </AuthProvider>
+    </ThemeProvider>
   );
 }

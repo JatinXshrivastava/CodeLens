@@ -1,9 +1,20 @@
-import { useState, useCallback } from 'react';
+import { useState, useCallback, useRef, useEffect } from 'react';
 import { motion } from 'framer-motion';
-import { Code2, FileUp, Github, Send, Loader2, AlertCircle } from 'lucide-react';
+import { Code2, FileUp, Github, Send, Loader2, ArrowLeft, GitBranch, X } from 'lucide-react';
 import Editor from '@monaco-editor/react';
 import { useDropzone } from 'react-dropzone';
 import { analyzeAPI } from '../../utils/api';
+import { useTheme } from '../../context/ThemeContext';
+import {
+  MAX_CODE_LENGTH,
+  MAX_UPLOAD_BYTES,
+  SUPPORTED_LANGUAGES,
+  ALLOWED_UPLOAD_EXTENSIONS,
+  getDefaultExtension,
+  getDefaultFilename,
+  getLanguageLabel,
+  getMonacoLanguage,
+} from '../../utils/languages';
 import toast from 'react-hot-toast';
 
 const TABS = [
@@ -12,16 +23,7 @@ const TABS = [
   { id: 'github', icon: Github,  label: 'GitHub Repo'   },
 ];
 
-const LANGUAGES = ['javascript','typescript','python','java','cpp','c','csharp','go','ruby','php','swift','kotlin','rust','html','css','sql','bash'];
-
-const ALLOWED_UPLOAD_EXTENSIONS = new Set([
-  '.js', '.mjs', '.cjs', '.jsx', '.ts', '.tsx', '.py', '.java', '.cpp', '.cc', '.hpp',
-  '.c', '.h', '.cs', '.go', '.rb', '.php', '.swift', '.kt', '.rs', '.scala',
-  '.vue', '.svelte', '.html', '.css', '.scss', '.sass', '.less',
-  '.json', '.yaml', '.yml', '.sh', '.bash', '.sql', '.r', '.m',
-  '.lua', '.dart', '.ex', '.exs', '.clj', '.hs', '.ml', '.fs',
-  '.xml', '.toml', '.txt',
-]);
+const DEFAULT_EDITOR_PLACEHOLDER = '// Paste your code here...\n';
 
 function validateUploadFile(file) {
   const name = file?.name || '';
@@ -33,27 +35,65 @@ function validateUploadFile(file) {
       message: `Unsupported file type "${ext || 'unknown'}". Please upload a supported source code file.`,
     };
   }
+  if (typeof file?.size === 'number' && file.size === 0) {
+    return {
+      code: 'file-empty',
+      message: 'Uploaded file is empty. Please select a file containing source code.',
+    };
+  }
   return null;
 }
 
-export default function CodeInputPanel({ onResult, onLoading, loading }) {
+export default function CodeInputPanel({ onResult, onLoading, loading, restoredReview }) {
+  const { darkMode } = useTheme();
   const [tab,      setTab]      = useState('paste');
-  const [code,     setCode]     = useState('// Paste your code here...\n');
+  const [code,     setCode]     = useState(DEFAULT_EDITOR_PLACEHOLDER);
   const [language, setLanguage] = useState('javascript');
   const [filename, setFilename] = useState('');
   const [ghUrl,    setGhUrl]    = useState('');
   const [ghRepo,   setGhRepo]   = useState(null);
   const [ghFiles,  setGhFiles]  = useState([]);
   const [ghPath,   setGhPath]   = useState('');
+  const [ghError,  setGhError]  = useState('');
+  const [ghSelectedFile, setGhSelectedFile] = useState(null);
   const [ghLoading,setGhLoading]= useState(false);
   const [uploadFile,setUploadFile]=useState(null);
+  const ghRequestIdRef = useRef(0);
+  const lastRestoreKeyRef = useRef(null);
+
+  // Restore original code, exact language, and filename only on explicit reopen from History
+  useEffect(() => {
+    if (!restoredReview?.key || restoredReview.key === lastRestoreKeyRef.current) return;
+    lastRestoreKeyRef.current = restoredReview.key;
+    setTab('paste');
+    setUploadFile(null);
+    setGhSelectedFile(null);
+    setCode(typeof restoredReview.code === 'string' ? restoredReview.code : '');
+    const restoredLang = typeof restoredReview.language === 'string'
+      ? restoredReview.language.trim().toLowerCase()
+      : '';
+    setLanguage(restoredLang || 'plaintext');
+    setFilename(restoredReview.filename || '');
+  }, [restoredReview]);
+
+  // Clear inactive transient file selections when switching input methods
+  const handleTabChange = (nextTab) => {
+    if (nextTab === tab) return;
+    if (tab === 'upload') setUploadFile(null);
+    if (tab === 'github') setGhSelectedFile(null);
+    setTab(nextTab);
+  };
 
   // Reset GitHub navigation state whenever the URL changes
   const handleGhUrlChange = (e) => {
+    ghRequestIdRef.current += 1; // ignore any in-flight request for the previous URL
     setGhUrl(e.target.value);
     setGhRepo(null);
     setGhPath('');
     setGhFiles([]);
+    setGhError('');
+    setGhSelectedFile(null);
+    setGhLoading(false);
   };
 
   /* ── File Drop ── */
@@ -63,6 +103,7 @@ export default function CodeInputPanel({ onResult, onLoading, loading }) {
     }
   }, []);
   const onDropRejected = useCallback((rejections) => {
+    setUploadFile(null);
     const firstErr = rejections?.[0]?.errors?.[0];
     if (!firstErr) {
       toast.error('File could not be accepted.');
@@ -81,15 +122,25 @@ export default function CodeInputPanel({ onResult, onLoading, loading }) {
     onDropRejected,
     validator: validateUploadFile,
     maxFiles: 1,
-    maxSize: 2 * 1024 * 1024,
+    maxSize: MAX_UPLOAD_BYTES,
   });
 
   /* ── Analyze paste/editor ── */
   const analyzePaste = async () => {
-    if (!code.trim() || code === '// Paste your code here...\n') return toast.error('Please enter some code first.');
+    if (!code.trim() || code === DEFAULT_EDITOR_PLACEHOLDER) {
+      return toast.error('Please enter some code first.');
+    }
+    if (code.length > MAX_CODE_LENGTH) {
+      return toast.error(`Code is too long (${code.length.toLocaleString()} / ${MAX_CODE_LENGTH.toLocaleString()} characters).`);
+    }
+    const targetFilename = filename.trim() || getDefaultFilename(language);
     onLoading(true);
     try {
-      const { data } = await analyzeAPI.analyzeText({ code, language, filename: filename || `untitled.${language.slice(0,2)}` });
+      const { data } = await analyzeAPI.analyzeText({
+        code,
+        language,
+        filename: targetFilename,
+      });
       onResult(data);
       toast.success('Analysis complete! 🎉');
     } catch (err) {
@@ -102,6 +153,10 @@ export default function CodeInputPanel({ onResult, onLoading, loading }) {
   /* ── Analyze uploaded file ── */
   const analyzeUpload = async () => {
     if (!uploadFile) return toast.error('Please drop or select a file first.');
+    if (uploadFile.size === 0) {
+      setUploadFile(null);
+      return toast.error('Uploaded file is empty. Please select a file containing source code.');
+    }
     onLoading(true);
     try {
       const fd = new FormData();
@@ -116,53 +171,108 @@ export default function CodeInputPanel({ onResult, onLoading, loading }) {
     }
   };
 
-  /* ── Fetch GitHub file tree ── */
-  const fetchGhFiles = async () => {
-    if (!ghUrl.trim()) return toast.error('Please enter a GitHub repository URL.');
+  /* ── Load GitHub directory/root/parent while preserving branch ── */
+  const loadGhDirectory = async ({ url = ghUrl, path: nextPath, branch, resetOnError = false } = {}) => {
+    const trimmedUrl = url.trim();
+    if (!trimmedUrl) {
+      toast.error('Please enter a GitHub repository URL.');
+      return;
+    }
+
+    const requestId = ++ghRequestIdRef.current;
     setGhLoading(true);
+    setGhError('');
+    setGhSelectedFile(null);
+
     try {
-      const { data } = await analyzeAPI.fetchGitHubFiles({ url: ghUrl, path: ghPath });
-      setGhRepo({ owner: data.owner, repo: data.repo, branch: data.branch || null });
-      setGhFiles(data.files || []);
+      const payload = { url: trimmedUrl };
+      if (typeof nextPath === 'string') payload.path = nextPath;
+      if (branch) payload.branch = branch;
+
+      const { data } = await analyzeAPI.fetchGitHubFiles(payload);
+      if (requestId !== ghRequestIdRef.current) return;
+
+      const resolvedBranch = data.branch || branch || null;
+      setGhRepo({ owner: data.owner, repo: data.repo, branch: resolvedBranch });
+      setGhPath(data.path || '');
+      setGhFiles(Array.isArray(data.files) ? data.files : []);
+      setGhSelectedFile(data.selectedFile || null);
     } catch (err) {
-      toast.error(err.response?.data?.message || 'Failed to fetch repository.');
+      if (requestId !== ghRequestIdRef.current) return;
+      const message = err.response?.data?.message || 'Failed to fetch repository contents.';
+      setGhError(message);
+      if (resetOnError) {
+        setGhRepo(null);
+        setGhPath('');
+        setGhFiles([]);
+      }
+      toast.error(message);
     } finally {
-      setGhLoading(false);
+      if (requestId === ghRequestIdRef.current) {
+        setGhLoading(false);
+      }
     }
   };
 
-  /* ── Analyze selected GitHub file ── */
-  const analyzeGhFile = async (file) => {
+  /* ── Initial Fetch / Reload URL ── */
+  const fetchGhFiles = () => {
+    if (ghLoading || loading) return;
+    loadGhDirectory({ url: ghUrl, resetOnError: true });
+  };
+
+  /* ── Navigate to parent directory or root ── */
+  const navigateGhPath = (targetPath) => {
+    if (ghLoading || loading || !ghRepo) return;
+    loadGhDirectory({
+      url: `https://github.com/${ghRepo.owner}/${ghRepo.repo}`,
+      path: targetPath,
+      branch: ghRepo.branch || undefined,
+    });
+  };
+
+  const navigateGhParent = () => {
+    if (!ghPath) return;
+    const lastSlash = ghPath.lastIndexOf('/');
+    const parentPath = lastSlash !== -1 ? ghPath.slice(0, lastSlash) : '';
+    navigateGhPath(parentPath);
+  };
+
+  /* ── Handle clicking a folder or file row ── */
+  const handleGhItemClick = (file) => {
+    if (ghLoading || loading) return;
     if (file.type === 'dir') {
-      setGhPath(file.path);
-      setGhFiles([]);
-      setGhLoading(true);
-      try {
-        const { data } = await analyzeAPI.fetchGitHubFiles({ url: ghUrl, path: file.path });
-        setGhRepo({ owner: data.owner, repo: data.repo, branch: data.branch || null });
-        setGhFiles(data.files || []);
-      } catch (err) {
-        toast.error(err.response?.data?.message || 'Failed to open folder.');
-      } finally {
-        setGhLoading(false);
-      }
+      loadGhDirectory({
+        url: ghRepo ? `https://github.com/${ghRepo.owner}/${ghRepo.repo}` : ghUrl,
+        path: file.path,
+        branch: file.branch || ghRepo?.branch || undefined,
+      });
       return;
     }
-    const owner = file.owner || ghRepo?.owner;
-    const repo = file.repo || ghRepo?.repo;
-    if (!owner || !repo || !file.path) return toast.error('Cannot analyze this file.');
+    setGhSelectedFile(file);
+  };
+
+  /* ── Analyze currently selected GitHub file ── */
+  const analyzeSelectedGhFile = async () => {
+    if (!ghSelectedFile || loading || ghLoading) return;
+    const owner = ghSelectedFile.owner || ghRepo?.owner;
+    const repo = ghSelectedFile.repo || ghRepo?.repo;
+    const branch = ghSelectedFile.branch || ghRepo?.branch || undefined;
+    if (!owner || !repo || !ghSelectedFile.path) {
+      return toast.error('Cannot analyze this file.');
+    }
+
     onLoading(true);
     try {
       const { data } = await analyzeAPI.analyzeGitHubFile({
         owner,
         repo,
-        branch: file.branch || ghRepo?.branch || undefined,
-        path: file.path,
-        filename: file.name,
-        githubUrl: ghUrl,
+        branch,
+        path: ghSelectedFile.path,
+        filename: ghSelectedFile.name,
+        githubUrl: `https://github.com/${owner}/${repo}`,
       });
       onResult(data);
-      toast.success(`${file.name} analyzed! 🎉`);
+      toast.success(`${ghSelectedFile.name} analyzed! 🎉`);
     } catch (err) {
       toast.error(err.response?.data?.message || 'Analysis failed.');
     } finally {
@@ -170,12 +280,15 @@ export default function CodeInputPanel({ onResult, onLoading, loading }) {
     }
   };
 
+  const isCustomLanguage = language && !SUPPORTED_LANGUAGES.includes(language);
+  const isOverCodeLimit = code.length > MAX_CODE_LENGTH;
+
   return (
     <div className="glass-card flex flex-col h-full overflow-hidden">
       {/* Tab bar */}
-      <div className="flex items-center gap-1 p-3 border-b border-white/[0.06] shrink-0 overflow-x-auto">
+      <div className="flex items-center gap-1 p-3 border-b border-slate-200 dark:border-white/[0.06] shrink-0 overflow-x-auto">
         {TABS.map(({ id, icon: Icon, label }) => (
-          <button key={id} id={`tab-${id}`} onClick={() => setTab(id)} className={`tab-btn ${tab === id ? 'active' : ''}`}>
+          <button key={id} id={`tab-${id}`} onClick={() => handleTabChange(id)} className={`tab-btn ${tab === id ? 'active' : ''}`}>
             <Icon className="w-3.5 h-3.5" />
             {label}
           </button>
@@ -186,9 +299,18 @@ export default function CodeInputPanel({ onResult, onLoading, loading }) {
               id="language-select"
               value={language}
               onChange={(e) => setLanguage(e.target.value)}
-              className="text-xs bg-white/[0.06] border border-white/10 text-white/70 rounded-lg px-2 py-1.5 outline-none focus:border-brand-500/50 capitalize cursor-pointer"
+              className="text-xs bg-slate-100 dark:bg-white/[0.06] border border-slate-200 dark:border-white/10 text-slate-700 dark:text-white/70 rounded-lg px-2 py-1.5 outline-none focus:border-brand-500/50 cursor-pointer"
             >
-              {LANGUAGES.map((l) => <option key={l} value={l} className="bg-surface-800">{l}</option>)}
+              {isCustomLanguage && (
+                <option value={language} className="bg-white text-slate-900 dark:bg-surface-800 dark:text-white">
+                  {getLanguageLabel(language)} (saved)
+                </option>
+              )}
+              {SUPPORTED_LANGUAGES.map((l) => (
+                <option key={l} value={l} className="bg-white text-slate-900 dark:bg-surface-800 dark:text-white">
+                  {getLanguageLabel(l)}
+                </option>
+              ))}
             </select>
           </div>
         )}
@@ -203,10 +325,10 @@ export default function CodeInputPanel({ onResult, onLoading, loading }) {
             <div className="flex-1 overflow-hidden">
               <Editor
                 height="100%"
-                language={language}
+                language={getMonacoLanguage(language)}
                 value={code}
-                onChange={(v) => setCode(v || '')}
-                theme="vs-dark"
+                onChange={(v) => setCode(v ?? '')}
+                theme={darkMode ? 'vs-dark' : 'light'}
                 options={{
                   fontSize: 13,
                   fontFamily: "'JetBrains Mono', monospace",
@@ -220,13 +342,20 @@ export default function CodeInputPanel({ onResult, onLoading, loading }) {
                 }}
               />
             </div>
-            <div className="p-3 border-t border-white/[0.06] shrink-0 flex items-center gap-3">
+            <div className="p-3 border-t border-slate-200 dark:border-white/[0.06] shrink-0 flex items-center gap-3">
               <input
                 value={filename}
                 onChange={(e) => setFilename(e.target.value)}
-                placeholder="filename.js (optional)"
+                placeholder={`filename${getDefaultExtension(language)} (optional)`}
                 className="form-input flex-1 h-9 text-xs"
               />
+              <span
+                className={`text-[11px] font-mono shrink-0 ${
+                  isOverCodeLimit ? 'text-red-500 dark:text-red-400' : 'text-slate-400 dark:text-white/30'
+                }`}
+              >
+                {code.length.toLocaleString()} / {MAX_CODE_LENGTH.toLocaleString()}
+              </span>
               <motion.button
                 id="analyze-paste-btn"
                 onClick={analyzePaste}
@@ -248,21 +377,37 @@ export default function CodeInputPanel({ onResult, onLoading, loading }) {
               {...getRootProps()}
               id="dropzone"
               className={`w-full max-w-lg border-2 border-dashed rounded-2xl p-10 text-center cursor-pointer transition-all duration-200 ${
-                isDragActive ? 'border-brand-500 bg-brand-500/10' : 'border-white/15 hover:border-brand-500/50 hover:bg-white/[0.03]'
+                isDragActive
+                  ? 'border-brand-500 bg-brand-500/10'
+                  : 'border-slate-300 dark:border-white/15 hover:border-brand-500/50 hover:bg-slate-100/80 dark:hover:bg-white/[0.03]'
               }`}
             >
               <input {...getInputProps()} />
-              <FileUp className="w-10 h-10 text-white/30 mx-auto mb-3" />
+              <FileUp className="w-10 h-10 text-slate-400 dark:text-white/30 mx-auto mb-3" />
               {uploadFile ? (
                 <div>
-                  <p className="text-emerald-400 font-semibold">{uploadFile.name}</p>
-                  <p className="text-white/30 text-sm mt-1">{(uploadFile.size / 1024).toFixed(1)} KB • Ready to analyze</p>
+                  <div className="inline-flex items-center gap-2">
+                    <p className="text-emerald-600 dark:text-emerald-400 font-semibold">{uploadFile.name}</p>
+                    <button
+                      type="button"
+                      aria-label="Remove selected file"
+                      title="Remove selected file"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setUploadFile(null);
+                      }}
+                      className="p-0.5 rounded-md text-slate-400 dark:text-white/40 hover:text-slate-800 dark:hover:text-white hover:bg-slate-200/70 dark:hover:bg-white/10 transition-colors"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                  <p className="text-slate-500 dark:text-white/30 text-sm mt-1">{(uploadFile.size / 1024).toFixed(1)} KB • Ready to analyze</p>
                 </div>
               ) : (
                 <div>
-                  <p className="text-white/60 font-medium mb-1">Drop your code file here</p>
-                  <p className="text-white/30 text-sm">or click to browse • Max 2MB</p>
-                  <p className="text-white/20 text-xs mt-2">Supports .js .ts .py .java .cpp .go .rb .php and more</p>
+                  <p className="text-slate-700 dark:text-white/60 font-medium mb-1">Drop your code file here</p>
+                  <p className="text-slate-500 dark:text-white/30 text-sm">or click to browse • Max 2MB</p>
+                  <p className="text-slate-400 dark:text-white/20 text-xs mt-2">Supports .js .ts .py .java .cpp .go .rb .php and more</p>
                 </div>
               )}
             </div>
@@ -283,7 +428,7 @@ export default function CodeInputPanel({ onResult, onLoading, loading }) {
 
         {/* ── GITHUB TAB ── */}
         {tab === 'github' && (
-          <div className="flex-1 flex flex-col p-4 gap-4 overflow-hidden">
+          <div className="flex-1 flex flex-col p-4 gap-3 overflow-hidden">
             <div className="flex gap-2 shrink-0">
               <input
                 id="github-url-input"
@@ -296,48 +441,146 @@ export default function CodeInputPanel({ onResult, onLoading, loading }) {
               <button
                 id="fetch-github-btn"
                 onClick={fetchGhFiles}
-                disabled={ghLoading}
+                disabled={ghLoading || loading}
+                aria-label="Fetch GitHub repository"
+                title="Fetch GitHub repository"
                 className="btn-primary h-10 px-4 shrink-0"
               >
                 {ghLoading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Github className="w-4 h-4" />}
               </button>
             </div>
 
-            {ghPath && (
-              <div className="flex items-center gap-2 text-xs text-white/40">
-                <button onClick={() => { setGhPath(''); setGhFiles([]); }} className="hover:text-brand-400 transition-colors">root</button>
-                <span>/</span>
-                <span className="text-white/60">{ghPath}</span>
+            {ghError && (
+              <div className="px-3 py-2 rounded-lg text-xs text-red-700 dark:text-red-300 bg-red-500/10 border border-red-500/25 dark:border-red-500/20 shrink-0">
+                {ghError}
               </div>
             )}
 
-            {ghFiles.length > 0 ? (
-              <div className="flex-1 overflow-y-auto panel-scroll space-y-1">
-                {ghFiles.map((file) => (
+            {ghRepo && (
+              <div className="flex items-center gap-2 text-xs text-slate-500 dark:text-white/40 flex-wrap shrink-0">
+                {ghPath && (
                   <button
-                    key={file.path}
-                    onClick={() => analyzeGhFile(file)}
-                    disabled={loading && file.type !== 'dir'}
-                    className="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm text-left transition-all hover:bg-white/[0.05] border border-transparent hover:border-white/[0.08]"
+                    type="button"
+                    id="github-back-btn"
+                    onClick={navigateGhParent}
+                    disabled={ghLoading || loading}
+                    aria-label="Go to parent folder"
+                    title="Go to parent folder"
+                    className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-slate-100 dark:bg-white/[0.05] hover:bg-slate-200 dark:hover:bg-white/[0.1] text-slate-700 dark:text-white/70 hover:text-slate-900 dark:hover:text-white transition-colors disabled:opacity-40"
                   >
-                    <span className="text-lg">{file.type === 'dir' ? '📁' : '📄'}</span>
-                    <div className="flex-1 min-w-0">
-                      <div className="text-white/80 font-medium truncate">{file.name}</div>
-                      {file.language && file.language !== 'plaintext' && (
-                        <div className="text-white/30 text-xs">{file.language}</div>
-                      )}
-                    </div>
-                    {file.size > 0 && <span className="text-white/20 text-xs shrink-0">{(file.size / 1024).toFixed(1)}KB</span>}
+                    <ArrowLeft className="w-3 h-3" />
+                    Back
                   </button>
-                ))}
+                )}
+                {ghRepo.branch && (
+                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-brand-500/10 dark:bg-brand-500/15 border border-brand-500/25 text-brand-700 dark:text-brand-300 font-mono">
+                    <GitBranch className="w-3 h-3" />
+                    {ghRepo.branch}
+                  </span>
+                )}
+                <button
+                  type="button"
+                  id="github-root-btn"
+                  onClick={() => navigateGhPath('')}
+                  disabled={ghLoading || loading}
+                  className="hover:text-brand-600 dark:hover:text-brand-400 transition-colors disabled:opacity-40"
+                >
+                  {ghRepo.repo}
+                </button>
+                {ghPath && ghPath.split('/').map((segment, idx, parts) => {
+                  const targetPath = parts.slice(0, idx + 1).join('/');
+                  const isLast = idx === parts.length - 1;
+                  return (
+                    <span key={targetPath} className="inline-flex items-center gap-2">
+                      <span>/</span>
+                      {isLast ? (
+                        <span className="text-slate-800 dark:text-white/70 font-medium">{segment}</span>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => navigateGhPath(targetPath)}
+                          disabled={ghLoading || loading}
+                          className="hover:text-brand-600 dark:hover:text-brand-400 transition-colors disabled:opacity-40"
+                        >
+                          {segment}
+                        </button>
+                      )}
+                    </span>
+                  );
+                })}
               </div>
-            ) : !ghLoading && (
+            )}
+
+            {ghLoading ? (
               <div className="flex-1 flex items-center justify-center">
-                <div className="text-center text-white/25">
+                <div className="flex items-center gap-2 text-slate-500 dark:text-white/40 text-sm">
+                  <Loader2 className="w-4 h-4 animate-spin text-brand-600 dark:text-brand-400" />
+                  Loading repository contents...
+                </div>
+              </div>
+            ) : ghFiles.length > 0 ? (
+              <div className="flex-1 overflow-y-auto panel-scroll space-y-1">
+                {ghFiles.map((file) => {
+                  const isSelected = ghSelectedFile?.path === file.path && file.type === 'file';
+                  return (
+                    <button
+                      key={file.path}
+                      type="button"
+                      onClick={() => handleGhItemClick(file)}
+                      disabled={loading || ghLoading}
+                      className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm text-left transition-all border disabled:opacity-50 ${
+                        isSelected
+                          ? 'bg-brand-500/15 dark:bg-brand-600/20 border-brand-500/40 text-slate-900 dark:text-white'
+                          : 'hover:bg-slate-100 dark:hover:bg-white/[0.05] border-transparent hover:border-slate-200 dark:hover:border-white/[0.08]'
+                      }`}
+                    >
+                      <span className="text-lg">{file.type === 'dir' ? '📁' : '📄'}</span>
+                      <div className="flex-1 min-w-0">
+                        <div className="text-slate-800 dark:text-white/80 font-medium truncate">{file.name}</div>
+                        {file.language && file.language !== 'plaintext' && (
+                          <div className="text-slate-400 dark:text-white/30 text-xs">{file.language}</div>
+                        )}
+                      </div>
+                      {file.type === 'file' && file.size > 0 && (
+                        <span className="text-slate-400 dark:text-white/20 text-xs shrink-0">{(file.size / 1024).toFixed(1)}KB</span>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            ) : ghRepo ? (
+              <div className="flex-1 flex items-center justify-center">
+                <p className="text-slate-400 dark:text-white/30 text-sm">No supported code files in this folder.</p>
+              </div>
+            ) : (
+              <div className="flex-1 flex items-center justify-center">
+                <div className="text-center text-slate-400 dark:text-white/25">
                   <Github className="w-10 h-10 mx-auto mb-3 opacity-40" />
                   <p className="text-sm">Enter a GitHub repo URL above</p>
                   <p className="text-xs mt-1">Public repos work without a token</p>
                 </div>
+              </div>
+            )}
+
+            {ghSelectedFile && (
+              <div className="pt-3 border-t border-slate-200 dark:border-white/[0.06] shrink-0 flex items-center gap-3">
+                <div className="flex-1 min-w-0">
+                  <div className="text-slate-800 dark:text-white/80 text-xs font-mono truncate">{ghSelectedFile.path}</div>
+                  {(ghSelectedFile.branch || ghRepo?.branch) && (
+                    <div className="text-slate-500 dark:text-white/30 text-[11px] font-mono">
+                      branch: {ghSelectedFile.branch || ghRepo.branch}
+                    </div>
+                  )}
+                </div>
+                <button
+                  id="analyze-github-file-btn"
+                  type="button"
+                  onClick={analyzeSelectedGhFile}
+                  disabled={loading || ghLoading}
+                  className="btn-primary h-9 px-5 shrink-0"
+                >
+                  {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : <><Send className="w-3.5 h-3.5" /> Analyze</>}
+                </button>
               </div>
             )}
           </div>

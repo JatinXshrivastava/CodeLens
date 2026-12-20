@@ -16,10 +16,12 @@ export default function LoginPage() {
 
   const submit = async (e) => {
     e.preventDefault();
-    if (!form.email || !form.password) return toast.error('All fields are required.');
+    const trimmedEmail = form.email.trim();
+    if (!trimmedEmail || !form.password) return toast.error('Email and password are required.');
+    if (!/^\S+@\S+\.\S+$/.test(trimmedEmail)) return toast.error('Please enter a valid email address.');
     setLoading(true);
     try {
-      await login(form.email, form.password);
+      await login(trimmedEmail, form.password);
       toast.success('Welcome back! 🎉');
       navigate('/');
     } catch (err) {
@@ -52,18 +54,18 @@ export default function LoginPage() {
           >
             <Code2 className="w-8 h-8 text-white" />
           </motion.div>
-          <h1 className="text-3xl font-bold text-white mb-1">
+          <h1 className="text-3xl font-bold text-slate-900 dark:text-white mb-1">
             Welcome back to{' '}
             <span className="gradient-text">CodeLens AI</span>
           </h1>
-          <p className="text-white/40 text-sm">Sign in to your account to continue</p>
+          <p className="text-slate-500 dark:text-white/40 text-sm">Sign in to your account to continue</p>
         </div>
 
         {/* Card */}
         <div className="glass-card p-8">
-          <form onSubmit={submit} className="space-y-5">
+          <form onSubmit={submit} noValidate className="space-y-5">
             <div>
-              <label className="block text-sm font-medium text-white/70 mb-2">Email address</label>
+              <label className="block text-sm font-medium text-slate-700 dark:text-white/70 mb-2">Email address</label>
               <input
                 id="login-email"
                 name="email"
@@ -77,7 +79,7 @@ export default function LoginPage() {
             </div>
 
             <div>
-              <label className="block text-sm font-medium text-white/70 mb-2">Password</label>
+              <label className="block text-sm font-medium text-slate-700 dark:text-white/70 mb-2">Password</label>
               <div className="relative">
                 <input
                   id="login-password"
@@ -92,7 +94,8 @@ export default function LoginPage() {
                 <button
                   type="button"
                   onClick={() => setShowPass((p) => !p)}
-                  className="absolute right-3 top-1/2 -translate-y-1/2 text-white/30 hover:text-white/60 transition-colors"
+                  aria-label={showPass ? 'Hide password' : 'Show password'}
+                  className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 dark:text-white/30 hover:text-slate-600 dark:hover:text-white/60 transition-colors"
                 >
                   {showPass ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                 </button>
@@ -118,10 +121,10 @@ export default function LoginPage() {
             </motion.button>
           </form>
 
-          <div className="mt-6 pt-6 border-t border-white/[0.06] text-center">
-            <p className="text-white/40 text-sm">
+          <div className="mt-6 pt-6 border-t border-slate-200 dark:border-white/[0.06] text-center">
+            <p className="text-slate-500 dark:text-white/40 text-sm">
               Don't have an account?{' '}
-              <Link to="/register" className="text-brand-400 hover:text-brand-300 font-medium transition-colors">
+              <Link to="/register" className="text-brand-600 dark:text-brand-400 hover:text-brand-700 dark:hover:text-brand-300 font-medium transition-colors">
                 Create one free
               </Link>
             </p>
@@ -133,7 +136,7 @@ export default function LoginPage() {
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
           transition={{ delay: 0.5 }}
-          className="text-center mt-6 flex items-center justify-center gap-2 text-white/25 text-xs"
+          className="text-center mt-6 flex items-center justify-center gap-2 text-slate-400 dark:text-white/25 text-xs"
         >
           <Sparkles className="w-3 h-3" />
           AI-powered • Gemini 1.5 • Instant feedback

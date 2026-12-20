@@ -4,28 +4,11 @@ const { analyzeCode, MAX_CODE_LENGTH } = require('../services/geminiService');
 const {
   fetchRepoContents,
   fetchRepoFile,
-  detectLanguage,
   parseGitHubUrl,
   parseRawGitHubUrl,
 } = require('../services/githubService');
+const { detectLanguage, getDefaultFilename } = require('../utils/languages');
 const Review = require('../models/Review');
-
-function detectLangFromFilename(filename) {
-  if (!filename || !filename.includes('.')) return 'plaintext';
-  const ext = path.extname(filename).toLowerCase();
-  const map = {
-    '.js': 'javascript', '.mjs': 'javascript', '.cjs': 'javascript', '.jsx': 'javascript',
-    '.ts': 'typescript', '.tsx': 'typescript',
-    '.py': 'python', '.java': 'java', '.cpp': 'cpp', '.cc': 'cpp', '.hpp': 'cpp',
-    '.c': 'c', '.h': 'c', '.cs': 'csharp',
-    '.go': 'go', '.rb': 'ruby', '.php': 'php', '.swift': 'swift', '.kt': 'kotlin',
-    '.rs': 'rust', '.scala': 'scala', '.html': 'html', '.css': 'css', '.scss': 'scss',
-    '.sql': 'sql', '.sh': 'bash', '.bash': 'bash', '.r': 'r', '.lua': 'lua', '.dart': 'dart',
-    '.json': 'json', '.yaml': 'yaml', '.yml': 'yaml', '.vue': 'vue', '.svelte': 'svelte',
-    '.xml': 'xml', '.toml': 'toml', '.txt': 'plaintext',
-  };
-  return map[ext] || 'plaintext';
-}
 
 function isBinaryBuffer(buffer) {
   if (buffer.includes(0)) return true;
@@ -59,8 +42,10 @@ const analyzeFromText = async (req, res) => {
       return res.status(400).json({ message: 'Code is too long. Maximum 60,000 characters.' });
     }
 
-    const safeFilename = filename ? path.basename(String(filename)).trim() || 'untitled' : 'untitled';
-    const lang = language || detectLangFromFilename(safeFilename) || 'javascript';
+    const rawFilename = typeof filename === 'string' ? path.basename(filename.trim()).trim() : '';
+    const rawLanguage = typeof language === 'string' ? language.trim().toLowerCase() : '';
+    const lang = rawLanguage || (rawFilename ? detectLanguage(rawFilename) : 'javascript');
+    const safeFilename = rawFilename || getDefaultFilename(lang);
     const result = await analyzeCode(code, lang, safeFilename);
 
     const review = await Review.create({
@@ -113,7 +98,7 @@ const analyzeFromUpload = async (req, res) => {
     }
 
     const filename = path.basename(req.file.originalname || 'uploaded-file');
-    const language = detectLangFromFilename(filename);
+    const language = detectLanguage(filename);
     const result = await analyzeCode(code, language, filename);
 
     const review = await Review.create({
@@ -141,8 +126,11 @@ const fetchGitHubFiles = async (req, res) => {
     if (typeof url !== 'string' || !url.trim()) {
       return res.status(400).json({ message: 'GitHub URL is required.' });
     }
+    if (filePath !== undefined && typeof filePath !== 'string') {
+      return res.status(400).json({ message: 'Invalid repository path.' });
+    }
 
-    const data = await fetchRepoContents(url, filePath || '', branch);
+    const data = await fetchRepoContents(url, filePath, branch);
     res.json(data);
   } catch (err) {
     console.error('fetchGitHubFiles error:', err?.statusCode || err?.name || 'Error');
@@ -192,7 +180,16 @@ const analyzeGitHubFile = async (req, res) => {
       githubUrl: safeGithubUrl,
     });
 
-    res.json({ reviewId: review._id, filename: safeFilename, language, result, code, createdAt: review.createdAt });
+    res.json({
+      reviewId: review._id,
+      filename: safeFilename,
+      language,
+      path: target.path,
+      branch: target.branch || null,
+      result,
+      code,
+      createdAt: review.createdAt,
+    });
   } catch (err) {
     console.error('analyzeGitHubFile error:', err?.statusCode || err?.name || 'Error');
     const status = err.statusCode || 500;

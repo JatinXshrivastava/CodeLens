@@ -6,7 +6,7 @@ import { useAuth } from '../context/AuthContext';
 import toast from 'react-hot-toast';
 
 const feature = (text) => (
-  <li className="flex items-center gap-2 text-white/40 text-sm">
+  <li className="flex items-center gap-2 text-slate-500 dark:text-white/40 text-sm">
     <Check className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
     {text}
   </li>
@@ -23,13 +23,23 @@ export default function RegisterPage() {
 
   const submit = async (e) => {
     e.preventDefault();
-    if (!form.name || !form.email || !form.password) return toast.error('All fields are required.');
+    const trimmedName = form.name.trim();
+    const trimmedEmail = form.email.trim();
+    if (!trimmedName || !trimmedEmail || !form.password || !form.confirm) {
+      return toast.error('All fields are required.');
+    }
+    if (trimmedName.length < 2 || trimmedName.length > 50) {
+      return toast.error('Name must be between 2 and 50 characters.');
+    }
+    if (!/^\S+@\S+\.\S+$/.test(trimmedEmail)) {
+      return toast.error('Please enter a valid email address.');
+    }
     if (form.password.length < 6) return toast.error('Password must be at least 6 characters.');
     if (form.password !== form.confirm) return toast.error('Passwords do not match.');
 
     setLoading(true);
     try {
-      await register(form.name, form.email, form.password);
+      await register(trimmedName, trimmedEmail, form.password);
       toast.success('Account created! Welcome aboard 🚀');
       navigate('/');
     } catch (err) {
@@ -64,31 +74,32 @@ export default function RegisterPage() {
           >
             <Code2 className="w-8 h-8 text-white" />
           </motion.div>
-          <h1 className="text-3xl font-bold text-white mb-1">
+          <h1 className="text-3xl font-bold text-slate-900 dark:text-white mb-1">
             Join <span className="gradient-text">CodeLens AI</span>
           </h1>
-          <p className="text-white/40 text-sm">Your AI-powered senior developer</p>
+          <p className="text-slate-500 dark:text-white/40 text-sm">Your AI-powered senior developer</p>
         </div>
 
         <div className="glass-card p-8">
-          <form onSubmit={submit} className="space-y-4">
+          <form onSubmit={submit} noValidate className="space-y-4">
             <div>
-              <label className="block text-sm font-medium text-white/70 mb-2">Full Name</label>
+              <label className="block text-sm font-medium text-slate-700 dark:text-white/70 mb-2">Full Name</label>
               <input id="register-name" name="name" type="text" autoComplete="name"
                 value={form.name} onChange={handle} placeholder="John Doe" className="form-input" />
             </div>
             <div>
-              <label className="block text-sm font-medium text-white/70 mb-2">Email Address</label>
+              <label className="block text-sm font-medium text-slate-700 dark:text-white/70 mb-2">Email Address</label>
               <input id="register-email" name="email" type="email" autoComplete="email"
                 value={form.email} onChange={handle} placeholder="you@example.com" className="form-input" />
             </div>
             <div>
-              <label className="block text-sm font-medium text-white/70 mb-2">Password</label>
+              <label className="block text-sm font-medium text-slate-700 dark:text-white/70 mb-2">Password</label>
               <div className="relative">
                 <input id="register-password" name="password" type={showPass ? 'text' : 'password'}
                   value={form.password} onChange={handle} placeholder="Min. 6 characters" className="form-input pr-11" />
                 <button type="button" onClick={() => setShowPass((p) => !p)}
-                  className="absolute right-3 top-1/2 -translate-y-1/2 text-white/30 hover:text-white/60 transition-colors">
+                  aria-label={showPass ? 'Hide password' : 'Show password'}
+                  className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 dark:text-white/30 hover:text-slate-600 dark:hover:text-white/60 transition-colors">
                   {showPass ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                 </button>
               </div>
@@ -98,14 +109,14 @@ export default function RegisterPage() {
                     <div key={s} className={`h-1 flex-1 rounded-full transition-all duration-300 ${
                       strength === 'weak'   && i === 0 ? 'bg-red-500'     :
                       strength === 'medium' && i <= 1  ? 'bg-amber-500'   :
-                      strength === 'strong'             ? 'bg-emerald-500' : 'bg-white/10'
+                      strength === 'strong'             ? 'bg-emerald-500' : 'bg-slate-200 dark:bg-white/10'
                     }`} />
                   ))}
                 </div>
               )}
             </div>
             <div>
-              <label className="block text-sm font-medium text-white/70 mb-2">Confirm Password</label>
+              <label className="block text-sm font-medium text-slate-700 dark:text-white/70 mb-2">Confirm Password</label>
               <input id="register-confirm" name="confirm" type="password"
                 value={form.confirm} onChange={handle} placeholder="••••••••" className="form-input" />
             </div>
@@ -126,10 +137,10 @@ export default function RegisterPage() {
             {feature('Full review history stored securely')}
           </ul>
 
-          <div className="mt-6 pt-6 border-t border-white/[0.06] text-center">
-            <p className="text-white/40 text-sm">
+          <div className="mt-6 pt-6 border-t border-slate-200 dark:border-white/[0.06] text-center">
+            <p className="text-slate-500 dark:text-white/40 text-sm">
               Already have an account?{' '}
-              <Link to="/login" className="text-brand-400 hover:text-brand-300 font-medium transition-colors">Sign In</Link>
+              <Link to="/login" className="text-brand-600 dark:text-brand-400 hover:text-brand-700 dark:hover:text-brand-300 font-medium transition-colors">Sign In</Link>
             </p>
           </div>
         </div>

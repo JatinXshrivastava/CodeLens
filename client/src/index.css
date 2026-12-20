@@ -16,19 +16,26 @@
   }
 
   body {
-    @apply bg-surface-900 text-white overflow-x-hidden;
+    @apply bg-slate-50 text-slate-900 dark:bg-surface-900 dark:text-white overflow-x-hidden transition-colors duration-200;
     background-image:
-      radial-gradient(ellipse at 20% 10%, rgba(124, 58, 237, 0.08) 0%, transparent 50%),
-      radial-gradient(ellipse at 80% 80%, rgba(79, 70, 229, 0.06) 0%, transparent 50%),
-      linear-gradient(180deg, #07070f 0%, #0d0d1a 100%);
+      radial-gradient(ellipse at 20% 10%, rgba(124, 58, 237, 0.06) 0%, transparent 50%),
+      radial-gradient(ellipse at 80% 80%, rgba(79, 70, 229, 0.05) 0%, transparent 50%),
+      linear-gradient(180deg, #f8fafc 0%, #f1f5f9 100%);
     background-attachment: fixed;
     min-height: 100vh;
   }
 
+  html.dark body {
+    background-image:
+      radial-gradient(ellipse at 20% 10%, rgba(124, 58, 237, 0.08) 0%, transparent 50%),
+      radial-gradient(ellipse at 80% 80%, rgba(79, 70, 229, 0.06) 0%, transparent 50%),
+      linear-gradient(180deg, #07070f 0%, #0d0d1a 100%);
+  }
+
   /* Scrollbar styling */
   ::-webkit-scrollbar { width: 6px; height: 6px; }
-  ::-webkit-scrollbar-track { @apply bg-surface-800; }
-  ::-webkit-scrollbar-thumb { @apply bg-brand-700 rounded-full; }
+  ::-webkit-scrollbar-track { @apply bg-slate-100 dark:bg-surface-800; }
+  ::-webkit-scrollbar-thumb { @apply bg-brand-400 dark:bg-brand-700 rounded-full; }
   ::-webkit-scrollbar-thumb:hover { @apply bg-brand-500; }
 
   /* Selection */
@@ -71,36 +78,50 @@
 
   /* Secondary Button */
   .btn-secondary {
-    @apply inline-flex items-center justify-center gap-2 px-5 py-2.5 text-sm font-medium text-white/80 rounded-xl border border-white/10 transition-all duration-200 disabled:opacity-50 disabled:cursor-not-allowed;
+    @apply inline-flex items-center justify-center gap-2 px-5 py-2.5 text-sm font-medium text-slate-700 dark:text-white/80 rounded-xl border border-slate-200 dark:border-white/10 transition-all duration-200 disabled:opacity-50 disabled:cursor-not-allowed;
+    background: rgba(15, 23, 42, 0.04);
+  }
+  html.dark .btn-secondary {
     background: rgba(255, 255, 255, 0.05);
   }
   .btn-secondary:hover:not(:disabled) {
-    @apply text-white;
+    @apply text-slate-900 dark:text-white;
+    background: rgba(15, 23, 42, 0.08);
+    border-color: rgba(15, 23, 42, 0.18);
+  }
+  html.dark .btn-secondary:hover:not(:disabled) {
     background: rgba(255, 255, 255, 0.09);
     border-color: rgba(255,255,255,0.2);
   }
 
   /* Danger Button */
   .btn-danger {
-    @apply inline-flex items-center justify-center gap-2 px-4 py-2 text-sm font-medium text-red-400 rounded-xl border border-red-500/20 transition-all duration-200;
+    @apply inline-flex items-center justify-center gap-2 px-4 py-2 text-sm font-medium text-red-600 dark:text-red-400 rounded-xl border border-red-500/25 dark:border-red-500/20 transition-all duration-200;
     background: rgba(239, 68, 68, 0.08);
   }
   .btn-danger:hover {
-    @apply text-red-300;
+    @apply text-red-700 dark:text-red-300;
     background: rgba(239, 68, 68, 0.15);
     border-color: rgba(239, 68, 68, 0.35);
   }
 
   /* Form Input */
   .form-input {
-    @apply w-full px-4 py-3 text-sm text-white rounded-xl border outline-none transition-all duration-200;
+    @apply w-full px-4 py-3 text-sm text-slate-900 dark:text-white rounded-xl border outline-none transition-all duration-200;
+    background: rgba(255, 255, 255, 0.85);
+    border-color: rgba(15, 23, 42, 0.14);
+  }
+  html.dark .form-input {
     background: rgba(255, 255, 255, 0.05);
     border-color: rgba(255, 255, 255, 0.1);
   }
-  .form-input::placeholder { @apply text-white/30; }
+  .form-input::placeholder { @apply text-slate-400 dark:text-white/30; }
   .form-input:focus {
     border-color: rgba(124, 58, 237, 0.6);
     box-shadow: 0 0 0 3px rgba(124, 58, 237, 0.15);
+    background: rgba(255, 255, 255, 0.98);
+  }
+  html.dark .form-input:focus {
     background: rgba(255, 255, 255, 0.07);
   }
 
@@ -110,43 +131,47 @@
   }
 
   .badge-high {
-    @apply badge text-red-300;
-    background: rgba(239, 68, 68, 0.15);
-    border: 1px solid rgba(239, 68, 68, 0.25);
+    @apply badge text-red-700 dark:text-red-300;
+    background: rgba(239, 68, 68, 0.12);
+    border: 1px solid rgba(239, 68, 68, 0.28);
   }
 
   .badge-medium {
-    @apply badge text-amber-300;
-    background: rgba(245, 158, 11, 0.15);
-    border: 1px solid rgba(245, 158, 11, 0.25);
+    @apply badge text-amber-700 dark:text-amber-300;
+    background: rgba(245, 158, 11, 0.14);
+    border: 1px solid rgba(245, 158, 11, 0.3);
   }
 
   .badge-low {
-    @apply badge text-blue-300;
-    background: rgba(59, 130, 246, 0.15);
-    border: 1px solid rgba(59, 130, 246, 0.25);
+    @apply badge text-blue-700 dark:text-blue-300;
+    background: rgba(59, 130, 246, 0.12);
+    border: 1px solid rgba(59, 130, 246, 0.28);
   }
 
   .badge-success {
-    @apply badge text-emerald-300;
-    background: rgba(16, 185, 129, 0.15);
-    border: 1px solid rgba(16, 185, 129, 0.25);
+    @apply badge text-emerald-700 dark:text-emerald-300;
+    background: rgba(16, 185, 129, 0.12);
+    border: 1px solid rgba(16, 185, 129, 0.28);
   }
 
   /* Tab */
   .tab-btn {
-    @apply flex items-center gap-2 px-4 py-2.5 text-sm font-medium text-white/50 rounded-lg transition-all duration-200 whitespace-nowrap;
+    @apply flex items-center gap-2 px-4 py-2.5 text-sm font-medium text-slate-500 dark:text-white/50 rounded-lg transition-all duration-200 whitespace-nowrap;
   }
-  .tab-btn:hover { @apply text-white/80; background: rgba(255,255,255,0.05); }
+  .tab-btn:hover { @apply text-slate-800 dark:text-white/80; background: rgba(15, 23, 42, 0.05); }
+  html.dark .tab-btn:hover { background: rgba(255,255,255,0.05); }
   .tab-btn.active {
-    @apply text-white;
-    background: linear-gradient(135deg, rgba(124, 58, 237, 0.25), rgba(79, 70, 229, 0.2));
+    @apply text-brand-700 dark:text-white;
+    background: linear-gradient(135deg, rgba(124, 58, 237, 0.14), rgba(79, 70, 229, 0.1));
     border: 1px solid rgba(124, 58, 237, 0.3);
+  }
+  html.dark .tab-btn.active {
+    background: linear-gradient(135deg, rgba(124, 58, 237, 0.25), rgba(79, 70, 229, 0.2));
   }
 
   /* Section Header */
   .section-title {
-    @apply text-xs font-semibold uppercase tracking-widest text-white/30 mb-3;
+    @apply text-xs font-semibold uppercase tracking-widest text-slate-400 dark:text-white/30 mb-3;
   }
 
   /* Shimmer loading */
@@ -199,48 +224,30 @@
   100% { background-position:  200% 0; }
 }
 
-/* ─── Light mode ─────────────────────────────────────────────────────────────── */
-html:not(.dark) body {
-  @apply bg-slate-50 text-slate-900;
-  background-image:
-    radial-gradient(ellipse at 20% 10%, rgba(124, 58, 237, 0.05) 0%, transparent 50%),
-    linear-gradient(180deg, #f8fafc 0%, #f1f5f9 100%);
-}
-
+/* ─── Light mode overrides (scoped — no global text clobbering) ──────────────── */
 html:not(.dark) .glass-card {
-  background: rgba(255, 255, 255, 0.7);
-  border-color: rgba(0, 0, 0, 0.08);
+  background: rgba(255, 255, 255, 0.88);
+  border-color: rgba(15, 23, 42, 0.1);
+  box-shadow: 0 2px 12px rgba(15, 23, 42, 0.04);
 }
 
 html:not(.dark) .glass-card-hover:hover {
-  background: rgba(255, 255, 255, 0.9);
+  background: rgba(255, 255, 255, 0.96);
   border-color: rgba(124, 58, 237, 0.3);
 }
 
-/* Fix: white/xx opacity classes become invisible on light backgrounds — override to slate */
-html:not(.dark) .glass-card * {
-  --tw-text-opacity: 1;
-}
-html:not(.dark) h1, html:not(.dark) h2, html:not(.dark) h3 { @apply text-slate-900; }
-html:not(.dark) p, html:not(.dark) span, html:not(.dark) label { color: rgba(15, 23, 42, 0.8); }
-
-html:not(.dark) .form-input {
-  background: rgba(255, 255, 255, 0.8);
-  border-color: rgba(0, 0, 0, 0.12);
-  @apply text-slate-900;
+html:not(.dark) .monaco-editor-container {
+  border-color: rgba(15, 23, 42, 0.12);
 }
 
-html:not(.dark) .form-input::placeholder { @apply text-slate-400; }
-html:not(.dark) .form-input:focus { border-color: rgba(124, 58, 237, 0.6); }
+html:not(.dark) .gradient-text {
+  background: linear-gradient(135deg, #6d28d9, #4338ca);
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+  background-clip: text;
+}
 
-html:not(.dark) .tab-btn { @apply text-slate-500; }
-html:not(.dark) .tab-btn:hover { @apply text-slate-700; background: rgba(0,0,0,0.04); }
-html:not(.dark) .tab-btn.active { @apply text-brand-700; }
-
-html:not(.dark) .section-title { @apply text-slate-400; }
-html:not(.dark) .btn-secondary { @apply text-slate-600 border-slate-200; background: rgba(0,0,0,0.04); }
-html:not(.dark) .btn-secondary:hover { @apply text-slate-800; background: rgba(0,0,0,0.07); }
 html:not(.dark) .shimmer {
-  background: linear-gradient(90deg, rgba(0,0,0,0.04) 25%, rgba(0,0,0,0.08) 50%, rgba(0,0,0,0.04) 75%);
+  background: linear-gradient(90deg, rgba(15, 23, 42, 0.05) 25%, rgba(15, 23, 42, 0.1) 50%, rgba(15, 23, 42, 0.05) 75%);
   background-size: 200% 100%;
 }

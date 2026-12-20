@@ -1,28 +1,10 @@
 const axios = require('axios');
+const { CODE_EXTENSIONS, detectLanguage } = require('../utils/languages');
 
 const GITHUB_API = 'https://api.github.com';
 const GITHUB_API_HOST = 'api.github.com';
 const MAX_GITHUB_FILE_BYTES = 2 * 1024 * 1024; // 2 MB
 const GITHUB_TIMEOUT_MS = 15000;
-
-// Supported code file extensions for analysis
-const CODE_EXTENSIONS = new Set([
-  '.js', '.jsx', '.ts', '.tsx', '.py', '.java', '.cpp', '.c', '.h',
-  '.cs', '.go', '.rb', '.php', '.swift', '.kt', '.rs', '.scala',
-  '.vue', '.svelte', '.html', '.css', '.scss', '.sass', '.less',
-  '.json', '.yaml', '.yml', '.sh', '.bash', '.sql', '.r', '.m',
-  '.lua', '.dart', '.ex', '.exs', '.clj', '.hs', '.ml', '.fs',
-]);
-
-const LANGUAGE_MAP = {
-  '.js': 'javascript', '.jsx': 'javascript', '.ts': 'typescript', '.tsx': 'typescript',
-  '.py': 'python', '.java': 'java', '.cpp': 'cpp', '.c': 'c', '.h': 'c',
-  '.cs': 'csharp', '.go': 'go', '.rb': 'ruby', '.php': 'php',
-  '.swift': 'swift', '.kt': 'kotlin', '.rs': 'rust', '.scala': 'scala',
-  '.vue': 'vue', '.html': 'html', '.css': 'css', '.scss': 'scss',
-  '.json': 'json', '.yaml': 'yaml', '.yml': 'yaml', '.sh': 'bash',
-  '.sql': 'sql', '.r': 'r', '.lua': 'lua', '.dart': 'dart',
-};
 
 const REPO_SEGMENT_RE = /^[a-zA-Z0-9._-]+$/;
 const INVALID_BRANCH_RE = /[\s\x00-\x1f\x7f~^:?*[\\]/;
@@ -31,6 +13,14 @@ function createHttpError(message, statusCode = 400) {
   const err = new Error(message);
   err.statusCode = statusCode;
   return err;
+}
+
+function safeDecodeSegment(segment) {
+  try {
+    return decodeURIComponent(segment);
+  } catch {
+    throw createHttpError('Invalid URL encoding in GitHub URL.', 400);
+  }
 }
 
 /**
@@ -143,17 +133,34 @@ function buildContentsApiUrl(owner, repo, filePath = '', branch) {
 function handleGitHubError(err, fallbackMessage) {
   if (err.statusCode) return err;
   const status = err.response?.status;
-  if (status === 404) return createHttpError('GitHub repository or file not found.', 404);
-  if (status === 401) return createHttpError('GitHub authentication failed. Check GITHUB_TOKEN in server/.env.', 401);
+  if (status === 404) {
+    return createHttpError(
+      'GitHub repository, branch, or path not found. If this is a private repository, add a valid GITHUB_TOKEN to server/.env.',
+      404
+    );
+  }
+  if (status === 401) {
+    return createHttpError('GitHub authentication failed. Check GITHUB_TOKEN in server/.env.', 401);
+  }
   if (status === 403) {
     const remaining = err.response?.headers?.['x-ratelimit-remaining'];
-    if (remaining === '0') {
-      return createHttpError('GitHub API rate limit exceeded. Add a GITHUB_TOKEN to server/.env or try again later.', 429);
+    const ghMsg = String(err.response?.data?.message || '').toLowerCase();
+    if (remaining === '0' || ghMsg.includes('rate limit')) {
+      return createHttpError(
+        'GitHub API rate limit exceeded. Add a GITHUB_TOKEN to server/.env or try again later.',
+        429
+      );
     }
-    return createHttpError('Access to this GitHub resource was forbidden.', 403);
+    return createHttpError(
+      'Access to this GitHub resource was forbidden. If it is private, ensure GITHUB_TOKEN has repository read access.',
+      403
+    );
   }
   if (err.code === 'ECONNABORTED' || err.code === 'ETIMEDOUT') {
     return createHttpError('GitHub API request timed out. Please try again.', 504);
+  }
+  if (!err.response && (err.code === 'ENOTFOUND' || err.code === 'ECONNREFUSED' || err.code === 'EAI_AGAIN' || err.code === 'ECONNRESET')) {
+    return createHttpError('Unable to reach GitHub API. Check your network connection and try again.', 503);
   }
   return createHttpError(fallbackMessage, 502);
 }
@@ -174,7 +181,32 @@ function extractBranchFromApiUrl(itemUrl) {
 }
 
 /**
- * Parse and validate a GitHub repository URL into { owner, repo }.
+ * Fetch repository default branch via trusted api.github.com metadata endpoint.
+ */
+async function fetchDefaultBranch(owner, repo) {
+  const safeOwner = validateRepoSegment(owner, 'owner');
+  const safeRepo = validateRepoSegment(repo, 'repository name');
+  const repoUrl = new URL(`${GITHUB_API}/repos/${encodeURIComponent(safeOwner)}/${encodeURIComponent(safeRepo)}`);
+  if (repoUrl.protocol !== 'https:' || repoUrl.hostname !== GITHUB_API_HOST) {
+    throw createHttpError('Disallowed GitHub API target.', 400);
+  }
+  const response = await axios.get(repoUrl.toString(), {
+    headers: getGitHubApiHeaders(),
+    timeout: GITHUB_TIMEOUT_MS,
+    maxRedirects: 0,
+    maxContentLength: MAX_GITHUB_FILE_BYTES,
+  });
+  return typeof response.data?.default_branch === 'string'
+    ? validateBranch(response.data.default_branch)
+    : undefined;
+}
+
+/**
+ * Parse and validate a GitHub repository URL into { owner, repo, branch, path, type }.
+ * Supports:
+ *   - https://github.com/owner/repo(.git)
+ *   - https://github.com/owner/repo/tree/<branch>[/<path>]
+ *   - https://github.com/owner/repo/blob/<branch>/<path>
  * Strictly allows only HTTPS github.com URLs (no external hosts, no credentials).
  */
 function parseGitHubUrl(url) {
@@ -203,11 +235,32 @@ function parseGitHubUrl(url) {
     throw createHttpError('Invalid GitHub URL. Expected format: https://github.com/owner/repo');
   }
 
-  const owner = validateRepoSegment(segments[0], 'owner');
-  const rawRepo = segments[1].replace(/\.git$/i, '');
+  const owner = validateRepoSegment(safeDecodeSegment(segments[0]), 'owner');
+  const rawRepo = safeDecodeSegment(segments[1]).replace(/\.git$/i, '');
   const repo = validateRepoSegment(rawRepo, 'repository name');
 
-  return { owner, repo };
+  let branch;
+  let path = '';
+  let type = 'repo';
+
+  if (segments.length >= 3) {
+    const mode = segments[2].toLowerCase();
+    if (mode === 'tree' || mode === 'blob') {
+      if (segments.length < 4) {
+        throw createHttpError(`Invalid GitHub ${mode} URL. Branch name is missing.`);
+      }
+      type = mode;
+      branch = validateBranch(safeDecodeSegment(segments[3]));
+      if (segments.length > 4) {
+        const rawPath = segments.slice(4).map(safeDecodeSegment).join('/');
+        path = validateGitHubPath(rawPath, { required: mode === 'blob' });
+      }
+    } else {
+      throw createHttpError('Invalid GitHub URL. Expected https://github.com/owner/repo (optionally /tree/<branch>/<path> or /blob/<branch>/<path>).');
+    }
+  }
+
+  return { owner, repo, branch, path, type };
 }
 
 /**
@@ -242,28 +295,28 @@ function parseRawGitHubUrl(rawUrl) {
     throw createHttpError('Invalid GitHub file URL format.', 400);
   }
 
-  const safeDecode = (s) => {
-    try {
-      return decodeURIComponent(s);
-    } catch {
-      throw createHttpError('Invalid URL encoding in GitHub file path.', 400);
-    }
-  };
-
-  const owner = validateRepoSegment(safeDecode(parts[0]), 'owner');
-  const repo = validateRepoSegment(safeDecode(parts[1]), 'repository name');
-  const branch = validateBranch(safeDecode(parts[2]));
-  const filePath = validateGitHubPath(parts.slice(3).map(safeDecode).join('/'), { required: true });
+  const owner = validateRepoSegment(safeDecodeSegment(parts[0]), 'owner');
+  const repo = validateRepoSegment(safeDecodeSegment(parts[1]), 'repository name');
+  const branch = validateBranch(safeDecodeSegment(parts[2]));
+  const filePath = validateGitHubPath(parts.slice(3).map(safeDecodeSegment).join('/'), { required: true });
 
   return { owner, repo, branch, path: filePath };
 }
 
 /**
  * Fetch repository file listing via trusted api.github.com endpoint.
+ * Preserves explicit branch or resolves the repository's actual default branch.
  */
-async function fetchRepoContents(url, filePath = '', branch) {
-  const { owner, repo } = parseGitHubUrl(url);
-  const target = buildContentsApiUrl(owner, repo, filePath, branch);
+async function fetchRepoContents(url, filePath, branch) {
+  const parsedUrl = parseGitHubUrl(url);
+  const effectiveBranch = branch !== undefined && branch !== null && branch !== ''
+    ? branch
+    : parsedUrl.branch;
+  const effectivePath = typeof filePath === 'string'
+    ? filePath
+    : parsedUrl.path || '';
+
+  const target = buildContentsApiUrl(parsedUrl.owner, parsedUrl.repo, effectivePath, effectiveBranch);
 
   try {
     const response = await axios.get(target.apiUrl, {
@@ -273,7 +326,23 @@ async function fetchRepoContents(url, filePath = '', branch) {
       maxContentLength: MAX_GITHUB_FILE_BYTES * 2,
     });
 
+    const isSingleFile = !Array.isArray(response.data) && response.data?.type === 'file';
     const contents = Array.isArray(response.data) ? response.data : [response.data];
+
+    // Derive exact branch from item.url (?ref=...) so non-main/master defaults are preserved
+    let resolvedBranch = target.branch || null;
+    if (!resolvedBranch) {
+      for (const item of contents) {
+        const extracted = extractBranchFromApiUrl(item?.url);
+        if (extracted) {
+          resolvedBranch = extracted;
+          break;
+        }
+      }
+    }
+    if (!resolvedBranch) {
+      resolvedBranch = (await fetchDefaultBranch(target.owner, target.repo)) || null;
+    }
 
     const files = contents
       .filter((item) => {
@@ -290,11 +359,30 @@ async function fetchRepoContents(url, filePath = '', branch) {
         size: item.size || 0,
         owner: target.owner,
         repo: target.repo,
-        branch: extractBranchFromApiUrl(item.url) || target.branch || null,
+        branch: extractBranchFromApiUrl(item.url) || resolvedBranch,
         language: detectLanguage(item.name),
-      }));
+      }))
+      .sort((a, b) => {
+        if (a.type !== b.type) return a.type === 'dir' ? -1 : 1;
+        return a.name.localeCompare(b.name);
+      });
 
-    return { owner: target.owner, repo: target.repo, path: target.path, branch: target.branch || null, files };
+    let responsePath = target.path;
+    let selectedFile = null;
+    if (isSingleFile) {
+      const parentIdx = target.path.lastIndexOf('/');
+      responsePath = parentIdx !== -1 ? target.path.slice(0, parentIdx) : '';
+      selectedFile = files.find((f) => f.path === target.path) || null;
+    }
+
+    return {
+      owner: target.owner,
+      repo: target.repo,
+      path: responsePath,
+      branch: resolvedBranch,
+      files,
+      ...(selectedFile ? { selectedFile } : {}),
+    };
   } catch (err) {
     throw handleGitHubError(err, 'Failed to access GitHub repository.');
   }
@@ -339,15 +427,6 @@ async function fetchRepoFile({ owner, repo, path: filePath, branch }) {
   }
 
   return buffer.toString('utf-8');
-}
-
-/**
- * Detect programming language from file extension
- */
-function detectLanguage(filename) {
-  if (!filename || !filename.includes('.')) return 'plaintext';
-  const ext = filename.substring(filename.lastIndexOf('.')).toLowerCase();
-  return LANGUAGE_MAP[ext] || 'plaintext';
 }
 
 module.exports = {

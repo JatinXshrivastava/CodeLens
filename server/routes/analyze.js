@@ -5,7 +5,7 @@ const path = require('path');
 const fs = require('fs');
 const router = express.Router();
 const authMiddleware = require('../middleware/authMiddleware');
-const { CODE_EXTENSIONS } = require('../services/githubService');
+const { UPLOAD_EXTENSIONS, MAX_UPLOAD_BYTES } = require('../utils/languages');
 const {
   analyzeFromText,
   analyzeFromUpload,
@@ -13,13 +13,7 @@ const {
   analyzeGitHubFile,
 } = require('../controllers/analyzeController');
 
-const MAX_UPLOAD_BYTES = 2 * 1024 * 1024; // 2 MB
 const SAFE_EXT_RE = /^\.[a-z0-9]{1,10}$/;
-
-const UPLOAD_EXTENSIONS = new Set([
-  ...CODE_EXTENSIONS,
-  '.mjs', '.cjs', '.hpp', '.cc', '.xml', '.toml', '.txt',
-]);
 
 // Ensure uploads directory exists
 const uploadsDir = path.join(__dirname, '../uploads');

@@ -1,12 +1,12 @@
-import { useState, useRef } from 'react';
+import { useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   Bug, Lightbulb, TrendingUp, FileText, Download,
   ChevronDown, ChevronUp, AlertTriangle, CheckCircle2, Info
 } from 'lucide-react';
 import ScoreGauge from './ScoreGauge';
-import jsPDF from 'jspdf';
-import html2canvas from 'html2canvas';
+import { useTheme } from '../../context/ThemeContext';
+import { exportReviewPdf } from '../../utils/exportReviewPdf';
 import toast from 'react-hot-toast';
 
 const severityConfig = {
@@ -31,12 +31,12 @@ function Section({ icon: Icon, title, color, items, renderItem, emptyMsg, defaul
           <div className="w-7 h-7 rounded-lg flex items-center justify-center" style={{ background: `${color}20` }}>
             <Icon className="w-4 h-4" style={{ color }} />
           </div>
-          <span className="font-semibold text-white/90 text-sm">{title}</span>
+          <span className="font-semibold text-slate-800 dark:text-white/90 text-sm">{title}</span>
           <span className="text-xs font-medium px-2 py-0.5 rounded-full" style={{ background: `${color}20`, color }}>
             {items.length}
           </span>
         </div>
-        {open ? <ChevronUp className="w-4 h-4 text-white/30" /> : <ChevronDown className="w-4 h-4 text-white/30" />}
+        {open ? <ChevronUp className="w-4 h-4 text-slate-400 dark:text-white/30" /> : <ChevronDown className="w-4 h-4 text-slate-400 dark:text-white/30" />}
       </button>
 
       <AnimatePresence>
@@ -47,9 +47,9 @@ function Section({ icon: Icon, title, color, items, renderItem, emptyMsg, defaul
             exit={{ height: 0 }}
             className="overflow-hidden"
           >
-            <div className="px-4 pb-4 space-y-2.5 border-t border-white/[0.05] pt-3">
+            <div className="px-4 pb-4 space-y-2.5 border-t border-slate-200 dark:border-white/[0.05] pt-3">
               {items.length === 0 ? (
-                <div className="flex items-center gap-2 text-sm text-emerald-400/70 py-2">
+                <div className="flex items-center gap-2 text-sm text-emerald-600 dark:text-emerald-400/70 py-2">
                   <CheckCircle2 className="w-4 h-4" />
                   {emptyMsg}
                 </div>
@@ -63,7 +63,7 @@ function Section({ icon: Icon, title, color, items, renderItem, emptyMsg, defaul
 }
 
 export default function ReviewPanel({ result, filename, language }) {
-  const panelRef = useRef(null);
+  const { darkMode } = useTheme();
   const [exporting, setExporting] = useState(false);
 
   if (!result) {
@@ -72,9 +72,9 @@ export default function ReviewPanel({ result, filename, language }) {
         <div className="text-center">
           <div className="w-16 h-16 rounded-2xl flex items-center justify-center mx-auto mb-4"
             style={{ background: 'rgba(124,58,237,0.1)', border: '1px solid rgba(124,58,237,0.2)' }}>
-            <FileText className="w-8 h-8 text-brand-400/50" />
+            <FileText className="w-8 h-8 text-brand-500/60 dark:text-brand-400/50" />
           </div>
-          <p className="text-white/30 text-sm">Run an analysis to see results here</p>
+          <p className="text-slate-500 dark:text-white/30 text-sm">Run an analysis to see results here</p>
         </div>
       </div>
     );
@@ -82,14 +82,10 @@ export default function ReviewPanel({ result, filename, language }) {
 
   const { bugs = [], suggestions = [], improvements = [], score = 0, summary = '' } = result;
 
-  const exportPDF = async () => {
+  const exportPDF = () => {
     setExporting(true);
     try {
-      const canvas = await html2canvas(panelRef.current, { backgroundColor: '#07070f', scale: 1.5 });
-      const imgData = canvas.toDataURL('image/png');
-      const pdf     = new jsPDF({ orientation: 'portrait', unit: 'px', format: [canvas.width / 1.5, canvas.height / 1.5] });
-      pdf.addImage(imgData, 'PNG', 0, 0, canvas.width / 1.5, canvas.height / 1.5);
-      pdf.save(`codelens-review-${filename || 'code'}.pdf`);
+      exportReviewPdf({ result, filename, language, darkMode });
       toast.success('PDF exported! 📄');
     } catch {
       toast.error('Export failed. Please try again.');
@@ -99,18 +95,18 @@ export default function ReviewPanel({ result, filename, language }) {
   };
 
   return (
-    <div ref={panelRef} className="flex flex-col gap-4 h-full overflow-y-auto panel-scroll pr-1">
+    <div className="flex flex-col gap-4 h-full overflow-y-auto panel-scroll pr-1">
       {/* Header */}
       <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="glass-card p-5">
         <div className="flex items-start justify-between gap-4 flex-wrap">
           <div className="flex items-center gap-4">
             <ScoreGauge score={score} size={120} />
             <div>
-              <h2 className="text-white font-bold text-lg mb-1">Review Complete</h2>
+              <h2 className="text-slate-900 dark:text-white font-bold text-lg mb-1">Review Complete</h2>
               {filename && (
                 <div className="flex items-center gap-2 mb-2">
-                  <span className="text-white/40 text-xs">📄</span>
-                  <span className="text-white/60 text-xs font-mono">{filename}</span>
+                  <span className="text-slate-400 dark:text-white/40 text-xs">📄</span>
+                  <span className="text-slate-600 dark:text-white/60 text-xs font-mono">{filename}</span>
                   {language && (
                     <span className="badge badge-success text-xs">{language}</span>
                   )}
@@ -118,16 +114,16 @@ export default function ReviewPanel({ result, filename, language }) {
               )}
               <div className="flex items-center gap-3 flex-wrap">
                 <div className="flex items-center gap-1.5">
-                  <Bug className="w-3.5 h-3.5 text-red-400" />
-                  <span className="text-white/50 text-xs">{bugs.length} bug{bugs.length !== 1 ? 's' : ''}</span>
+                  <Bug className="w-3.5 h-3.5 text-red-500 dark:text-red-400" />
+                  <span className="text-slate-600 dark:text-white/50 text-xs">{bugs.length} bug{bugs.length !== 1 ? 's' : ''}</span>
                 </div>
                 <div className="flex items-center gap-1.5">
-                  <Lightbulb className="w-3.5 h-3.5 text-amber-400" />
-                  <span className="text-white/50 text-xs">{suggestions.length} suggestion{suggestions.length !== 1 ? 's' : ''}</span>
+                  <Lightbulb className="w-3.5 h-3.5 text-amber-500 dark:text-amber-400" />
+                  <span className="text-slate-600 dark:text-white/50 text-xs">{suggestions.length} suggestion{suggestions.length !== 1 ? 's' : ''}</span>
                 </div>
                 <div className="flex items-center gap-1.5">
-                  <TrendingUp className="w-3.5 h-3.5 text-brand-400" />
-                  <span className="text-white/50 text-xs">{improvements.length} improvement{improvements.length !== 1 ? 's' : ''}</span>
+                  <TrendingUp className="w-3.5 h-3.5 text-brand-600 dark:text-brand-400" />
+                  <span className="text-slate-600 dark:text-white/50 text-xs">{improvements.length} improvement{improvements.length !== 1 ? 's' : ''}</span>
                 </div>
               </div>
             </div>
@@ -154,7 +150,7 @@ export default function ReviewPanel({ result, filename, language }) {
           style={{ borderLeft: '3px solid rgba(124,58,237,0.6)' }}
         >
           <p className="section-title mb-2">AI Summary</p>
-          <p className="text-white/70 text-sm leading-relaxed">{summary}</p>
+          <p className="text-slate-700 dark:text-white/70 text-sm leading-relaxed">{summary}</p>
         </motion.div>
       )}
 
@@ -175,12 +171,12 @@ export default function ReviewPanel({ result, filename, language }) {
                 className="flex items-start gap-3 p-3 rounded-xl"
                 style={{ background: 'rgba(239,68,68,0.06)', border: '1px solid rgba(239,68,68,0.12)' }}
               >
-                <SevIcon className="w-4 h-4 text-red-400 mt-0.5 shrink-0" />
+                <SevIcon className="w-4 h-4 text-red-500 dark:text-red-400 mt-0.5 shrink-0" />
                 <div className="flex-1 min-w-0">
                   {bug.line && (
-                    <span className="text-xs font-mono text-red-400/70 mb-1 block">Line {bug.line}</span>
+                    <span className="text-xs font-mono text-red-600 dark:text-red-400/70 mb-1 block">Line {bug.line}</span>
                   )}
-                  <p className="text-white/80 text-sm leading-relaxed">{bug.description}</p>
+                  <p className="text-slate-800 dark:text-white/80 text-sm leading-relaxed">{bug.description}</p>
                 </div>
                 <span className={cfg.cls}>{cfg.label}</span>
               </motion.div>
@@ -203,9 +199,9 @@ export default function ReviewPanel({ result, filename, language }) {
               className="p-3 rounded-xl"
               style={{ background: 'rgba(245,158,11,0.06)', border: '1px solid rgba(245,158,11,0.12)' }}
             >
-              <p className="text-white/80 text-sm leading-relaxed">{s.description}</p>
+              <p className="text-slate-800 dark:text-white/80 text-sm leading-relaxed">{s.description}</p>
               {s.example && s.example.trim() && (
-                <pre className="mt-2 text-xs font-mono text-amber-300/70 bg-black/20 p-2 rounded-lg overflow-x-auto whitespace-pre-wrap">{s.example}</pre>
+                <pre className="mt-2 text-xs font-mono text-amber-900 dark:text-amber-300/70 bg-amber-500/10 dark:bg-black/20 p-2 rounded-lg overflow-x-auto whitespace-pre-wrap">{s.example}</pre>
               )}
             </motion.div>
           )}
@@ -226,8 +222,8 @@ export default function ReviewPanel({ result, filename, language }) {
               className="flex items-start gap-3 p-3 rounded-xl"
               style={{ background: 'rgba(139,92,246,0.06)', border: '1px solid rgba(139,92,246,0.12)' }}
             >
-              <div className="w-1.5 h-1.5 rounded-full bg-brand-400 mt-2 shrink-0" />
-              <p className="text-white/80 text-sm leading-relaxed">{imp.description}</p>
+              <div className="w-1.5 h-1.5 rounded-full bg-brand-500 dark:bg-brand-400 mt-2 shrink-0" />
+              <p className="text-slate-800 dark:text-white/80 text-sm leading-relaxed">{imp.description}</p>
             </motion.div>
           )}
         />

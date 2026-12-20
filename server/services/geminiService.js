@@ -1,6 +1,9 @@
 const { GoogleGenerativeAI } = require('@google/generative-ai');
 
 const MAX_CODE_LENGTH = 60000;
+const DEFAULT_GEMINI_MODEL = 'gemini-2.5-flash';
+const FALLBACK_GEMINI_MODELS = ['gemini-2.5-flash', 'gemini-flash-lite-latest'];
+const ATTEMPT_TIMEOUT_MS = 30000;
 const VALID_SEVERITIES = new Set(['low', 'medium', 'high']);
 const PLACEHOLDER_KEYS = new Set([
   'your_gemini_api_key_here',
@@ -40,9 +43,9 @@ function createServiceError(message, statusCode = 500) {
 }
 
 /**
- * Lazily construct the Gemini model using current environment configuration.
+ * Lazily construct a Gemini model instance using current environment configuration.
  */
-function getGeminiModel({ jsonMode = true } = {}) {
+function getGeminiModel({ modelName, jsonMode = true } = {}) {
   const apiKey = process.env.GEMINI_API_KEY?.trim();
   if (!apiKey || PLACEHOLDER_KEYS.has(apiKey)) {
     throw createServiceError(
@@ -51,15 +54,60 @@ function getGeminiModel({ jsonMode = true } = {}) {
     );
   }
 
-  const modelName = process.env.GEMINI_MODEL?.trim() || 'gemini-flash-latest';
+  const resolvedModel = (modelName || process.env.GEMINI_MODEL?.trim() || DEFAULT_GEMINI_MODEL).trim();
   const genAI = new GoogleGenerativeAI(apiKey);
-  const config = { model: modelName };
+  const config = { model: resolvedModel };
 
   if (jsonMode) {
     config.generationConfig = { responseMimeType: 'application/json' };
   }
 
   return genAI.getGenerativeModel(config);
+}
+
+/**
+ * Build ordered, deduplicated model candidate list starting with configured model.
+ */
+function getModelCandidates() {
+  const primary = process.env.GEMINI_MODEL?.trim() || DEFAULT_GEMINI_MODEL;
+  return [...new Set([primary, ...FALLBACK_GEMINI_MODELS])];
+}
+
+/**
+ * Identify transient overload/availability/timeout errors eligible for fallback retry.
+ */
+function isTransientGeminiError(error) {
+  const status = error?.status || error?.response?.status;
+  const msg = String(error?.message || '').toLowerCase();
+  return (
+    status === 503 ||
+    status === 504 ||
+    status === 500 ||
+    error?.code === 'GEMINI_TIMEOUT' ||
+    error?.code === 'ETIMEDOUT' ||
+    error?.code === 'ECONNABORTED' ||
+    msg.includes('high demand') ||
+    msg.includes('overloaded') ||
+    msg.includes('temporarily unavailable')
+  );
+}
+
+async function generateWithTimeout(model, prompt, timeoutMs = ATTEMPT_TIMEOUT_MS) {
+  let timer;
+  try {
+    return await Promise.race([
+      model.generateContent(prompt),
+      new Promise((_, reject) => {
+        timer = setTimeout(() => {
+          const timeoutErr = new Error('Gemini request timed out.');
+          timeoutErr.code = 'GEMINI_TIMEOUT';
+          reject(timeoutErr);
+        }, timeoutMs);
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 /**
@@ -223,7 +271,15 @@ function mapGeminiError(error) {
       502
     );
   }
+  if (status === 503 || msg.includes('high demand') || msg.includes('overloaded') || msg.includes('unavailable')) {
+    return createServiceError(
+      'Gemini AI is temporarily overloaded or unavailable. Please try again in a moment.',
+      503
+    );
+  }
   if (
+    status === 504 ||
+    error?.code === 'GEMINI_TIMEOUT' ||
     error?.code === 'ECONNABORTED' ||
     error?.code === 'ETIMEDOUT' ||
     error?.code === 'ENOTFOUND' ||
@@ -231,7 +287,7 @@ function mapGeminiError(error) {
     msg.includes('network')
   ) {
     return createServiceError(
-      'Gemini service is temporarily unavailable. Please try again.',
+      'Gemini service is temporarily unavailable or timed out. Please try again.',
       503
     );
   }
@@ -256,25 +312,43 @@ async function analyzeCode(code, language = 'unknown', filename = 'unknown') {
 
   const totalLines = code.split(/\r\n|\r|\n/).length;
   const prompt = `${SYSTEM_PROMPT}\n\nPlease review the following ${language} code from file "${filename}" (${totalLines} lines):\n\n\`\`\`${language}\n${code}\n\`\`\``;
+  const candidates = getModelCandidates();
+  let lastError;
 
   try {
-    let result;
-    try {
-      const model = getGeminiModel({ jsonMode: true });
-      result = await model.generateContent(prompt);
-    } catch (innerErr) {
-      if (isJsonModeUnsupportedError(innerErr)) {
-        const fallbackModel = getGeminiModel({ jsonMode: false });
-        result = await fallbackModel.generateContent(prompt);
-      } else {
-        throw innerErr;
+    for (let i = 0; i < candidates.length; i++) {
+      const modelName = candidates[i];
+      try {
+        let result;
+        try {
+          const model = getGeminiModel({ modelName, jsonMode: true });
+          result = await generateWithTimeout(model, prompt);
+        } catch (innerErr) {
+          if (isJsonModeUnsupportedError(innerErr)) {
+            const fallbackModel = getGeminiModel({ modelName, jsonMode: false });
+            result = await generateWithTimeout(fallbackModel, prompt);
+          } else {
+            throw innerErr;
+          }
+        }
+
+        const response = await result.response;
+        const content = typeof response?.text === 'function' ? response.text() : '';
+        const parsed = parseGeminiJson(content);
+        return normalizeReviewResult(parsed, totalLines);
+      } catch (err) {
+        lastError = err;
+        const hasFallback = i < candidates.length - 1;
+        // Stop immediately on config/auth/validation/parse errors — only retry transient overload/timeouts
+        if (hasFallback && isTransientGeminiError(err)) {
+          console.warn(`Gemini model "${modelName}" returned transient error (${err?.status || err?.code || 'Error'}); falling back to "${candidates[i + 1]}".`);
+          continue;
+        }
+        throw err;
       }
     }
 
-    const response = await result.response;
-    const content = typeof response?.text === 'function' ? response.text() : '';
-    const parsed = parseGeminiJson(content);
-    return normalizeReviewResult(parsed, totalLines);
+    throw lastError || new Error('Gemini analysis failed.');
   } catch (error) {
     console.error('Gemini Analysis Error:', error?.status || error?.code || error?.name || 'Error');
     throw mapGeminiError(error);

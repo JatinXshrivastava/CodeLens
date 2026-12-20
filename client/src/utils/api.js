@@ -5,6 +5,12 @@ const api = axios.create({
   timeout: 90000, // 90s for AI processing
 });
 
+let unauthorizedHandler = null;
+
+export const setUnauthorizedHandler = (handler) => {
+  unauthorizedHandler = typeof handler === 'function' ? handler : null;
+};
+
 // Attach JWT token to all requests
 api.interceptors.request.use((config) => {
   const token = localStorage.getItem('token');
@@ -12,14 +18,19 @@ api.interceptors.request.use((config) => {
   return config;
 });
 
-// Handle 401 globally — redirect to login
+// Handle 401 globally without redirecting during login/registration attempts
 api.interceptors.response.use(
   (res) => res,
   (err) => {
-    if (err.response?.status === 401) {
+    const status = err.response?.status;
+    const requestUrl = err.config?.url || '';
+    const isAuthAttempt =
+      requestUrl.includes('/auth/login') || requestUrl.includes('/auth/register');
+
+    if (status === 401 && !isAuthAttempt) {
       localStorage.removeItem('token');
       localStorage.removeItem('user');
-      window.location.href = '/login';
+      unauthorizedHandler?.();
     }
     return Promise.reject(err);
   }

@@ -6,8 +6,8 @@ const LoadingOverlay = ({ message = 'AI is reviewing your code...', subMessage =
     initial={{ opacity: 0 }}
     animate={{ opacity: 1 }}
     exit={{ opacity: 0 }}
-    className="fixed inset-0 z-50 flex items-center justify-center"
-    style={{ background: 'rgba(7, 7, 15, 0.85)', backdropFilter: 'blur(8px)' }}
+    className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/35 dark:bg-[rgba(7,7,15,0.85)]"
+    style={{ backdropFilter: 'blur(8px)' }}
   >
     <motion.div
       initial={{ scale: 0.9, y: 20 }}
@@ -41,21 +41,21 @@ const LoadingOverlay = ({ message = 'AI is reviewing your code...', subMessage =
             key={i}
             animate={{ y: [-4, 4, -4], opacity: [0.3, 1, 0.3] }}
             transition={{ duration: 1, delay: i * 0.15, repeat: Infinity }}
-            className="w-2 h-2 bg-brand-400 rounded-full"
+            className="w-2 h-2 bg-brand-500 dark:bg-brand-400 rounded-full"
           />
         ))}
       </div>
 
       <div className="text-center">
-        <p className="text-white font-semibold text-lg">{message}</p>
-        <p className="text-white/40 text-sm mt-1 flex items-center justify-center gap-1">
+        <p className="text-slate-900 dark:text-white font-semibold text-lg">{message}</p>
+        <p className="text-slate-500 dark:text-white/40 text-sm mt-1 flex items-center justify-center gap-1">
           <Sparkles className="w-3 h-3" />
           {subMessage}
         </p>
       </div>
 
       {/* Progress bar */}
-      <div className="w-full h-1 bg-white/10 rounded-full overflow-hidden">
+      <div className="w-full h-1 bg-slate-200 dark:bg-white/10 rounded-full overflow-hidden">
         <motion.div
           animate={{ x: ['-100%', '100%'] }}
           transition={{ duration: 1.8, repeat: Infinity, ease: 'easeInOut' }}

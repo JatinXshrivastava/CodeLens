@@ -1,27 +1,35 @@
+const mongoose = require('mongoose');
 const Review = require('../models/Review');
+
+function isValidObjectId(id) {
+  return mongoose.Types.ObjectId.isValid(id) && String(new mongoose.Types.ObjectId(id)) === id;
+}
 
 // ─── GET /api/history ─────────────────────────────────────────────────────────
 const getHistory = async (req, res) => {
   try {
-    const page = Math.max(1, parseInt(req.query.page) || 1);
-    const limit = Math.min(50, Math.max(1, parseInt(req.query.limit) || 10));
+    const requestedPage = Math.max(1, parseInt(req.query.page, 10) || 1);
+    const limit = Math.min(50, Math.max(1, parseInt(req.query.limit, 10) || 10));
+
+    const total = await Review.countDocuments({ userId: req.user._id });
+    const pages = total > 0 ? Math.ceil(total / limit) : 0;
+    const page = pages > 0 ? Math.min(requestedPage, pages) : 1;
     const skip = (page - 1) * limit;
 
-    const [total, reviews] = await Promise.all([
-      Review.countDocuments({ userId: req.user._id }),
-      Review.find({ userId: req.user._id })
-        .sort({ createdAt: -1 })
-        .skip(skip)
-        .limit(limit)
-        .select('filename language source result.score createdAt githubUrl'),
-    ]);
+    const reviews = total > 0
+      ? await Review.find({ userId: req.user._id })
+          .sort({ createdAt: -1 })
+          .skip(skip)
+          .limit(limit)
+          .select('filename language source result.score createdAt githubUrl')
+      : [];
 
     res.json({
       reviews,
-      pagination: { total, page, pages: Math.ceil(total / limit), limit },
+      pagination: { total, page, pages, limit },
     });
   } catch (err) {
-    console.error('getHistory error:', err);
+    console.error('getHistory error:', err?.name || 'Error');
     res.status(500).json({ message: 'Failed to fetch review history.' });
   }
 };
@@ -29,39 +37,82 @@ const getHistory = async (req, res) => {
 // ─── GET /api/history/stats ───────────────────────────────────────────────────
 const getStats = async (req, res) => {
   try {
-    const reviews = await Review.find({ userId: req.user._id })
-      .select('result.score language source createdAt');
+    const [aggregated] = await Review.aggregate([
+      { $match: { userId: req.user._id } },
+      {
+        $project: {
+          language: { $ifNull: ['$language', 'unknown'] },
+          source: { $ifNull: ['$source', 'paste'] },
+          score: { $ifNull: ['$result.score', 0] },
+        },
+      },
+      {
+        $facet: {
+          summary: [
+            {
+              $group: {
+                _id: null,
+                totalReviews: { $sum: 1 },
+                avgScore: { $avg: '$score' },
+                excellent: { $sum: { $cond: [{ $gte: ['$score', 80] }, 1, 0] } },
+                good: {
+                  $sum: {
+                    $cond: [{ $and: [{ $gte: ['$score', 60] }, { $lt: ['$score', 80] }] }, 1, 0],
+                  },
+                },
+                average: {
+                  $sum: {
+                    $cond: [{ $and: [{ $gte: ['$score', 40] }, { $lt: ['$score', 60] }] }, 1, 0],
+                  },
+                },
+                poor: { $sum: { $cond: [{ $lt: ['$score', 40] }, 1, 0] } },
+              },
+            },
+          ],
+          languages: [
+            { $group: { _id: '$language', count: { $sum: 1 } } },
+            { $sort: { count: -1, _id: 1 } },
+          ],
+          sources: [
+            { $group: { _id: '$source', count: { $sum: 1 } } },
+          ],
+        },
+      },
+    ]);
 
-    const totalReviews = reviews.length;
-    const avgScore = totalReviews > 0
-      ? Math.round(reviews.reduce((sum, r) => sum + (r.result?.score || 0), 0) / totalReviews)
-      : 0;
+    const summary = aggregated?.summary?.[0];
+    const totalReviews = summary?.totalReviews || 0;
+    const avgScore = totalReviews > 0 ? Math.round(summary.avgScore || 0) : 0;
 
-    const languageCount = reviews.reduce((acc, r) => {
-      acc[r.language] = (acc[r.language] || 0) + 1;
-      return acc;
-    }, {});
+    const languageDistribution = {};
+    for (const entry of aggregated?.languages || []) {
+      if (entry._id) languageDistribution[entry._id] = entry.count;
+    }
 
-    const topLanguage = Object.entries(languageCount).sort((a, b) => b[1] - a[1])[0]?.[0] || 'N/A';
+    const topLanguage = aggregated?.languages?.[0]?._id || 'N/A';
 
-    const sourceCount = reviews.reduce((acc, r) => {
-      acc[r.source] = (acc[r.source] || 0) + 1;
-      return acc;
-    }, {});
+    const sourceDistribution = {};
+    for (const entry of aggregated?.sources || []) {
+      if (entry._id) sourceDistribution[entry._id] = entry.count;
+    }
 
-    // Score distribution
-    const scoreDistribution = { excellent: 0, good: 0, average: 0, poor: 0 };
-    reviews.forEach((r) => {
-      const score = r.result?.score || 0;
-      if (score >= 80) scoreDistribution.excellent++;
-      else if (score >= 60) scoreDistribution.good++;
-      else if (score >= 40) scoreDistribution.average++;
-      else scoreDistribution.poor++;
+    const scoreDistribution = {
+      excellent: summary?.excellent || 0,
+      good: summary?.good || 0,
+      average: summary?.average || 0,
+      poor: summary?.poor || 0,
+    };
+
+    res.json({
+      totalReviews,
+      avgScore,
+      topLanguage,
+      languageDistribution,
+      sourceDistribution,
+      scoreDistribution,
     });
-
-    res.json({ totalReviews, avgScore, topLanguage, languageDistribution: languageCount, sourceDistribution: sourceCount, scoreDistribution });
   } catch (err) {
-    console.error('getStats error:', err);
+    console.error('getStats error:', err?.name || 'Error');
     res.status(500).json({ message: 'Failed to fetch statistics.' });
   }
 };
@@ -69,11 +120,15 @@ const getStats = async (req, res) => {
 // ─── GET /api/history/:id ─────────────────────────────────────────────────────
 const getReviewById = async (req, res) => {
   try {
+    if (!isValidObjectId(req.params.id)) {
+      return res.status(400).json({ message: 'Invalid review ID.' });
+    }
+
     const review = await Review.findOne({ _id: req.params.id, userId: req.user._id });
     if (!review) return res.status(404).json({ message: 'Review not found.' });
     res.json(review);
   } catch (err) {
-    console.error('getReviewById error:', err);
+    console.error('getReviewById error:', err?.name || 'Error');
     res.status(500).json({ message: 'Failed to fetch review.' });
   }
 };
@@ -81,11 +136,15 @@ const getReviewById = async (req, res) => {
 // ─── DELETE /api/history/:id ──────────────────────────────────────────────────
 const deleteReview = async (req, res) => {
   try {
+    if (!isValidObjectId(req.params.id)) {
+      return res.status(400).json({ message: 'Invalid review ID.' });
+    }
+
     const review = await Review.findOneAndDelete({ _id: req.params.id, userId: req.user._id });
     if (!review) return res.status(404).json({ message: 'Review not found.' });
     res.json({ message: 'Review deleted successfully.' });
   } catch (err) {
-    console.error('deleteReview error:', err);
+    console.error('deleteReview error:', err?.name || 'Error');
     res.status(500).json({ message: 'Failed to delete review.' });
   }
 };
